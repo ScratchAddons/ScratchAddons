@@ -1,3 +1,4 @@
+import { createOffsetPanel } from "./offset-panel.js";
 import { closeCapturedPathData, paintedUnion, insertionAnchor } from "./painted-union.js";
 import { applyStyle, cloneStyle } from "./paper-helpers.js";
 import { dataToPaperItem } from "../../libraries/thirdparty/cs/paper-vector-offset-client.min.js";
@@ -11,38 +12,27 @@ import {
 } from "./vector-offset-service.js";
 
 export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
-  const expandPopover = document.createElement("div");
-  expandPopover.className = "sa-pbo-expand-popover";
-  expandPopover.hidden = true;
-  const expandValue = document.createElement("input");
-  expandValue.className = "sa-pbo-expand-value";
-  expandValue.type = "text";
-  expandValue.inputMode = "decimal";
-  expandValue.autocomplete = "off";
-  expandValue.spellcheck = false;
-  expandValue.setAttribute("aria-label", msg("amount"));
-  const expandUnitToggle = document.createElement("button");
-  expandUnitToggle.type = "button";
-  expandUnitToggle.className = "sa-pbo-expand-unit-toggle";
+  const {
+    panel: expandPopover, effectButtons, value: expandValue, unit, keepInput, colour, track, showMode,
+  } = createOffsetPanel(msg);
   let expandSlider;
-  const effect = document.createElement("select");
-  effect.className = "sa-pbo-effect";
-  effect.setAttribute("aria-label", msg("effect"));
-  effect.add(new Option(msg("offset"), "offset"));
-  effect.add(new Option(msg("sticker"), "sticker"));
-  effect.addEventListener("change", async () => {
+  for (const button of effectButtons) button.addEventListener("click", async () => {
     const session = expandSession;
-    if (!session) return;
-    const sticker = effect.value === "sticker";
+    const sticker = button.dataset.effect === "sticker";
+    if (!session || session.sticker === sticker) return;
+    const keep = session.sticker ? session.keepOnOffset : session.keepOriginal;
     await closeExpandPreview(false);
-    await performOffset(session.anchor, false, sticker, session.sources, session.anchorRect);
+    await performOffset(session.anchor, keep, sticker, session.sources, session.anchorRect);
   });
-  const keepInput = document.createElement("input");
-  keepInput.type = "checkbox";
-  keepInput.className = "sa-pbo-keep-original";
-  const keepLabel = document.createElement("label");
-  keepLabel.append(keepInput, document.createTextNode(msg("keep-original")));
-  expandPopover.append(effect, expandValue, expandUnitToggle, keepLabel);
+  // Colour changes only the backing's style. An in-flight Worker reply uses the same style on arrival.
+  const updateBackingColour = () => {
+    if (!expandSession?.sticker) return;
+    const record = expandSession.records[0];
+    record.tree.fillColor = colour.value;
+    if (record.preview) record.preview.fillColor = colour.value;
+  };
+  colour.addEventListener("input", updateBackingColour);
+  colour.addEventListener("change", updateBackingColour);
 
   const placeOffset = (item, original, keep, value) => {
     if (keep && value > 0) item.insertBelow(original);
@@ -61,63 +51,6 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
     syncSelectionDecoration();
   });
 
-  const expandStyle = document.createElement("style");
-  expandStyle.textContent = `
-    .sa-pbo-expand-popover {
-      position: fixed;
-      z-index: 100000;
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      flex-wrap: wrap;
-      max-width: calc(100vw - 2.5rem);
-      padding: 0.5rem 0.75rem;
-      border: 1px solid var(--editorDarkMode-border, rgba(0, 0, 0, 0.15));
-      border-radius: 0.5rem;
-      background: var(--editorDarkMode-input, white);
-      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
-      color: var(--editorDarkMode-input-text, #575e75);
-    }
-
-    .sa-pbo-expand-slider {
-      width: 12rem;
-    }
-
-    .sa-pbo-expand-value {
-      width: 2rem;
-      padding: 0.125rem 0.25rem;
-      border: 1px solid var(--editorDarkMode-border, rgba(0, 0, 0, 0.15));
-      border-radius: 0.35rem;
-      background: var(--editorDarkMode-input, white);
-      color: inherit;
-      text-align: right;
-      font-size: 0.75rem;
-      font-variant-numeric: tabular-nums;
-    }
-
-    .sa-pbo-expand-unit-toggle {
-      min-width: 2.4rem;
-      padding: 0.125rem 0.4rem;
-      border: 1px solid var(--editorDarkMode-border, rgba(0, 0, 0, 0.15));
-      border-radius: 0.35rem;
-      background: transparent;
-      color: inherit;
-      font-size: 0.72rem;
-      font-weight: 600;
-      text-transform: lowercase;
-      cursor: pointer;
-    }
-
-    .sa-pbo-outline-expand-btn.sa-pbo-outline-expand-disabled {
-      opacity: 0.45;
-      filter: grayscale(0.35);
-      pointer-events: none;
-      cursor: default;
-      transform: none;
-      box-shadow: none;
-    }
-  `;
-  document.head.appendChild(expandStyle);
   let expandSession = null;
   let expandRenderToken = 0;
   let expandRenderQueuedValue = null;
@@ -133,7 +66,7 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
   const PREVIEW_GEOMETRY_DEADLINE_MS = 45;
   const COMMIT_GEOMETRY_DEADLINE_MS = 450;
   const EXPAND_MODE_STORAGE_KEY = "sa:pbo:expand-mode";
-  let expandValueMode = "percent";
+  let expandValueMode = "pixels";
   let expandValueEditing = false;
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
   const sliderMin = -1;
@@ -163,9 +96,9 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
   const readExpandMode = () => {
     try {
       const mode = globalThis.localStorage?.getItem(EXPAND_MODE_STORAGE_KEY);
-      return mode === "pixels" ? "pixels" : "percent";
+      return mode === "percent" ? "percent" : "pixels";
     } catch {
-      return "percent";
+      return "pixels";
     }
   };
   const writeExpandMode = (mode) => {
@@ -181,11 +114,6 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
     return trimTrailingZeros(pxValue.toFixed(2));
   };
   const formatExpandPercentText = (value) => `${Math.round(getExpandSizePercent(value))}`;
-  const updateExpandUnitToggle = () => {
-    expandUnitToggle.textContent = expandValueMode === "pixels" ? "px" : "%";
-    expandUnitToggle.title =
-      expandValueMode === "pixels" ? msg("offset-desc") + " (px mode)" : msg("offset-desc") + " (% mode)";
-  };
   const getExpandModeAmount = (value, referenceRadius = null) => {
     if (expandValueMode === "pixels") {
       return getExpandPixelAmount(value);
@@ -236,11 +164,11 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
   const hasExpandDelta = (value) => Math.abs(value) > EXPAND_ZERO_EPSILON;
 
   const updateExpandValue = (value, force = false) => {
-    if (expandValueEditing && !force) return;
-    expandValue.value = expandValueMode === "pixels" ? formatExpandPixelText(value) : formatExpandPercentText(value);
+    const amount = expandValueMode === "pixels" ? formatExpandPixelText(value) : formatExpandPercentText(value);
+    expandSlider?.setAttribute("aria-valuetext", amount + (expandValueMode === "pixels" ? " px" : "%"));
+    if (!expandValueEditing || force) expandValue.value = amount;
   };
   expandValueMode = readExpandMode();
-  updateExpandUnitToggle();
   updateExpandValue(0);
 
   const positionExpandPopover = () => {
@@ -461,7 +389,7 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
     const entry = resultMap.get(tree.template.key);
     if (!entry.result.paths.length) return null;
     if (tree.backing) {
-      return operationResultToPaperItem(paper, entry.result, tree.source.parent, { fillColor: "white", strokeWidth: 0 });
+      return operationResultToPaperItem(paper, entry.result, tree.source.parent, { fillColor: tree.fillColor, strokeWidth: 0 });
     }
     const output = operationResultToPaperItem(paper, entry.result, tree.source);
     output.copyAttributes(tree.source);
@@ -547,7 +475,7 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
     }
   };
 
-  const performExpandStrokeFromOutlineDropdown = async () => {
+  const performOutlineStroke = async () => {
     const paper = await addon.tab.traps.getPaper();
     const targets = getExpandTargets(paper);
     if (!targets.length) return;
@@ -883,6 +811,7 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
   document.addEventListener("pointerdown", handleExpandPointerDown, true);
   window.addEventListener("resize", positionExpandPopover);
   const commitExpandValueInput = () => {
+    if (!expandSession || !expandSlider) return;
     const parsedValue = parseExpandValueInput(expandValue.value);
     const currentValue = expandSession ? expandSession.value : Number(expandSlider.value);
     const nextValue = parsedValue === null ? currentValue : parsedValue;
@@ -902,6 +831,15 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
     expandValue.select();
   });
 
+  expandValue.addEventListener("input", () => {
+    if (!expandSession) return;
+    const value = parseExpandValueInput(expandValue.value);
+    if (value === null) return;
+    expandSession.value = value;
+    expandSlider.value = String(clampExpandSliderValueForMode(value, expandValueMode));
+    updateExpandValue(value);
+    scheduleExpandPreview(value);
+  });
   expandValue.addEventListener("blur", () => {
     commitExpandValueInput();
     expandValueEditing = false;
@@ -919,16 +857,16 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
     }
   });
 
-  expandUnitToggle.addEventListener("click", () => {
+  unit.addEventListener("change", () => {
+    if (!expandSession || expandSession.sticker) return;
     const currentValue = expandSession ? expandSession.value : Number(expandSlider.value);
     const referenceRadius = expandSession?.referenceRadius ?? null;
-    const nextMode = expandValueMode === "pixels" ? "percent" : "pixels";
+    const nextMode = unit.value;
     const nextValue = convertSliderValueForMode(currentValue, nextMode, referenceRadius);
 
     expandValueMode = nextMode;
     writeExpandMode(nextMode);
     syncExpandSliderBoundsForMode(nextMode);
-    updateExpandUnitToggle();
 
     expandSlider.value = String(clampExpandSliderValueForMode(nextValue, nextMode));
     if (expandSession) {
@@ -946,7 +884,7 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
     const slider = document.createElement("input");
     slider.className = "sa-pbo-expand-slider";
     slider.type = "range";
-    slider.setAttribute("aria-label", msg(session.sticker ? "border-width" : "offset"));
+    slider.setAttribute("aria-label", msg(session.sticker ? "border-width" : "distance"));
     slider.step = "0.01";
     let dragPointerId = null;
     slider.addEventListener("pointerdown", (event) => {
@@ -974,7 +912,7 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
   expandPopover.addEventListener("keydown", keepOffsetArrowsInPopup);
   expandPopover.addEventListener("keyup", keepOffsetArrowsInPopup);
   expandPopover.addEventListener("keydown", (event) => {
-    if (event.target === effect && event.key === "Enter") return;
+    if (event.key === "Enter" && event.target !== expandValue && event.target !== expandSlider) return;
     if (!expandSession || (event.key !== "Escape" && event.key !== "Enter")) return;
     event.preventDefault();
     event.stopPropagation();
@@ -1016,7 +954,7 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
       event.stopPropagation();
       if (addon.self.disabled) return;
       if (button.classList.contains("sa-pbo-outline-expand-disabled")) return;
-      void performExpandStrokeFromOutlineDropdown();
+      void performOutlineStroke();
     });
 
     // Reflect current selection state immediately after injecting the button.
@@ -1048,7 +986,7 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
     if (event.key === "Escape") opening++;
   }, true);
   const notice = document.createElement("div");
-  notice.className = "sa-pbo-expand-popover";
+  notice.className = "sa-pbo-paint-notice";
   notice.setAttribute("role", "status");
   let noticeTimer;
   function reportPaintFailure(error, rect) {
@@ -1121,18 +1059,19 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
     if (!selectionIsCurrent(editor, imageId, paper, selected, undo, token)) return;
     const keyState = { next: 0, limitReached: false };
     const base = sticker ? insertionAnchor(selected) : null;
-    const backing = sticker && { type: "offset", backing: true, source: base, template: {
+    const backing = sticker && { type: "offset", backing: true, fillColor: colour.value, source: base, template: {
       key: "sticker", operation: "offsetCompoundPath", path: region.path, options: { join: "round", fit: "simple" },
     } };
     expandValueMode = sticker ? "pixels" : readExpandMode();
-    keepOriginal ||= sticker;
+
     expandSession = {
       editor,
       imageId,
       anchorRect,
       sticker,
       sources: selected,
-      keepOriginal,
+      keepOnOffset: keepOriginal,
+      keepOriginal: sticker || keepOriginal,
       completedFrame: null,
       previewFailed: false,
       originGuide: new paper.Group({
@@ -1162,12 +1101,10 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
     }
 
     keepInput.checked = keepOriginal;
-    keepLabel.hidden = sticker;
-    effect.value = sticker ? "sticker" : "offset";
-    expandUnitToggle.disabled = sticker;
-    updateExpandUnitToggle();
+    showMode(sticker);
+    unit.value = expandValueMode;
     expandSlider = createExpandSlider(expandSession);
-    effect.after(expandSlider);
+    track.append(expandSlider);
     syncExpandSliderBoundsForMode(expandValueMode);
     const initial = sticker ? 4 / EXPAND_PIXEL_MAX : 0;
     expandSession.value = initial;
@@ -1221,5 +1158,5 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
     disposeVectorOffsetService();
   });
   outlineDropdownLoop();
-  return { performOffset, performPaintedUnite, getExpandTargets, setOutlineExpandButtonEnabled, hasExpandableStrokeInItem };
+  return { performOffset, performOutlineStroke, performPaintedUnite, getExpandTargets, setOutlineExpandButtonEnabled, hasExpandableStrokeInItem };
 }

@@ -1,5 +1,4 @@
 import TextToPath from "./text-to-path.js";
-import PathOffset from "./path-offset.js";
 
 // ── Degenerate detection ───────────────────────────────────────────────
 // Checks whether a path is effectively empty — a zero-area sliver or a
@@ -73,20 +72,6 @@ export const preprocessPaths = (items, paper) => {
           last.remove();
           path.closed = true;
         }
-      }
-    }
-  }
-};
-
-// Merges consecutive segments that sit on the same point. Duplicate points
-// cause PathOffset to produce jagged or degenerate output.
-const mergeDuplicateSegments = (item, paper) => {
-  const paths = item instanceof paper.CompoundPath ? item.children.slice() : item instanceof paper.Path ? [item] : [];
-  for (const path of paths) {
-    for (let i = path.segments.length - 1; i >= 1; i--) {
-      if (path.segments[i].point.getDistance(path.segments[i - 1].point) < 0.01) {
-        path.segments[i - 1].handleOut = path.segments[i].handleOut;
-        path.segments[i].remove();
       }
     }
   }
@@ -194,35 +179,6 @@ export const intersectRegionsFrom = (item, clipRegions, paper) => {
   if (cleaned) applyStyle(cleaned, style);
   else current.remove();
   return cleaned;
-};
-
-// ── Expand helper ──────────────────────────────────────────────────────
-// Outsets every leaf shape in item by the given amount, descending into
-// Groups. Used to convert a stroke into a filled outline. Returns the
-// rebuilt item, or null if the result is entirely degenerate.
-export const offsetItem = (item, amount, paper) => {
-  if (item instanceof paper.Group) {
-    const rebuilt = item.children
-      .slice()
-      .map((c) => offsetItem(c, amount, paper))
-      .filter(Boolean);
-    return rebuilt.length > 0 ? new paper.Group(rebuilt) : null;
-  }
-  // Leaf (Path or CompoundPath): preprocess then offset with its own style.
-  const style = cloneStyle(item);
-  // Open stroke-only paths (no fill, not closed) cannot be meaningfully
-  // expanded — PathOffset would implicitly close them. Leave them unchanged.
-  const isClosed = item instanceof paper.CompoundPath ? item.children.every((c) => c.closed) : item.closed;
-  if (!style.fillColor && !isClosed) return item.clone();
-  preprocessPaths([item], paper);
-  mergeDuplicateSegments(item, paper);
-  const raw = PathOffset.offset(item, amount, paper);
-  const result = raw ? cleanResult(raw) : null;
-  // If expansion failed preserve the item unchanged so it is never silently
-  // dropped when the leaf sits inside a Group being rebuilt.
-  if (!result) return item.clone();
-  applyStyle(result, style);
-  return result;
 };
 
 // ── Text conversion ────────────────────────────────────────────────────

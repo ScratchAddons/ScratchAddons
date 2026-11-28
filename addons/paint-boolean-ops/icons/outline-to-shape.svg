@@ -1,10 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20">
-  <defs>
-    <mask id="outline-cutout-mask">
-      <rect x="0" y="0" width="20" height="20" fill="#FFFFFF"/>
-      <circle cx="12.2" cy="8.8" r="4.5" fill="none" stroke="#000000" stroke-width="3"/>
-    </mask>
-  </defs>
-  <circle cx="8.2" cy="10.8" r="4.5" fill="#855CD6" mask="url(#outline-cutout-mask)"/>
-  <circle cx="12.2" cy="8.8" r="4.5" fill="none" stroke="#575E75" stroke-width="1.6"/>
+  <g fill="none" stroke-linecap="round">
+    <path d="M4 14C10 15 9 5 16 6" stroke="#855cd6" stroke-width="6.5"/>
+    <path d="M4 14C10 15 9 5 16 6" stroke="#eee8fb" stroke-width="3"/>
+  </g>
 </svg>

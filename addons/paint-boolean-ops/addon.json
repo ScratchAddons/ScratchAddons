@@ -1,6 +1,6 @@
 {
   "name": "Boolean shape operations",
-  "description": "Adds shape operations to the vector costume editor: Unite, Subtract, Intersect, Combine/Release, Expand, Offset, and Outline to Shape.",
+  "description": "Adds shape operations to the vector costume editor: Unite, Subtract, Intersect, Combine/Release, Offset, Sticker border, and Outline Stroke.",
   "info": [
     {
       "type": "info",
@@ -24,8 +24,8 @@
     },
     {
       "type": "info",
-      "text": "\"Expand\" grows each selected shape outward by half its outline width, moving the fill edge to where the outer edge of the outline was.",
-      "id": "infoExpand"
+      "text": "\"Offset\" grows or shrinks edges. Choose \"Sticker border\" to add a coloured backing. \"Outline Stroke\" turns a solid outline into an editable filled shape.",
+      "id": "infoOffset"
     },
     {
       "type": "info",
@@ -55,6 +55,7 @@
       "runAtComplete": false
     }
   ],
+  "userstyles": [{ "url": "offset-panel.css", "matches": ["projects"] }],
   "dynamicEnable": true,
   "dynamicDisable": true
 }

@@ -11,7 +11,6 @@ import {
   getTopLevelSelected,
   intersectRegionsFrom,
   itemToRegion,
-  offsetItem,
   preprocessPaths,
   subtractCuttersFrom,
 } from "./paper-helpers.js";
@@ -54,8 +53,6 @@ export default async function ({ addon, msg }) {
   const subtractBtn = makeItem("subtract.svg", msg("subtract"), msg("subtract-alt"), "subtract");
   const intersectBtn = makeItem("intersect.svg", msg("intersect"), msg("intersect-alt"), "intersect");
   const compoundBtn = makeItem("combine.svg", msg("combine"), msg("combine-desc"), "combine");
-  const expandBtn = makeItem("expand.svg", msg("expand"), msg("expand-desc"), "expand");
-
   // Each group gets native input-group classes (flex layout, inter-group spacing) once
   // known. A dashed-border separator goes on a group div, never on a button directly -
   // that class assumes a group-div's box model and strips borders/padding meant for
@@ -67,9 +64,10 @@ export default async function ({ addon, msg }) {
   };
   const booleanOpsGroup = makeGroup(uniteBtn, subtractBtn, intersectBtn);
   const compoundGroup = makeGroup(compoundBtn);
-  const offsetBtn = makeItem("expand.svg", msg("offset"), msg("offset-desc"), "offset");
-  const expandGroup = makeGroup(expandBtn, offsetBtn);
-  shapingSection.append(booleanOpsGroup, compoundGroup, expandGroup);
+  const offsetBtn = makeItem("offset.svg", msg("offset"), msg("offset-desc"), "offset");
+  const outlineBtn = makeItem("outline-to-shape.svg", msg("outline-to-shape"), msg("outline-to-shape-desc"), "outline-stroke");
+  const offsetGroup = makeGroup(offsetBtn, outlineBtn);
+  shapingSection.append(booleanOpsGroup, compoundGroup, offsetGroup);
 
   // ── Click handler ─────────────────────────────────────────────────────
   // Routes clicks on any [data-sa-op] element to the correct operation.
@@ -85,7 +83,7 @@ export default async function ({ addon, msg }) {
     if (modDisabledClass && btn.classList.contains(modDisabledClass)) return;
     if (op === "combine") performCombine();
     else if (op === "release") performRelease();
-    else if (op === "expand") performOffset();
+    else if (op === "outline-stroke") void offsetControls.performOutlineStroke();
     else if (op === "offset") void offsetControls.performOffset(btn, e.altKey);
     else if (op === "intersect" && e.altKey) performDivide();
     else if (op === "subtract" && e.shiftKey) performBooleanOp("subtract", e.altKey);
@@ -119,10 +117,11 @@ export default async function ({ addon, msg }) {
   const moreSubtractBtn = makeMoreItem("subtract.svg", msg("subtract"), "subtract");
   const moreIntersectBtn = makeMoreItem("intersect.svg", msg("intersect"), "intersect");
   const moreCompoundBtn = makeMoreItem("combine.svg", msg("combine"), "combine");
-  const moreExpandBtn = makeMoreItem("expand.svg", msg("expand"), "expand");
-  const moreOffsetBtn = makeMoreItem("expand.svg", msg("offset"), "offset");
+  const moreOffsetBtn = makeMoreItem("offset.svg", msg("offset"), "offset");
+  const moreOutlineBtn = makeMoreItem("outline-to-shape.svg", msg("outline-to-shape"), "outline-stroke");
+  moreOutlineBtn.title = msg("outline-to-shape-desc");
   moreOffsetBtn.title = msg("offset-desc");
-  const allMoreItems = [moreUniteBtn, moreSubtractBtn, moreIntersectBtn, moreCompoundBtn, moreExpandBtn, moreOffsetBtn];
+  const allMoreItems = [moreUniteBtn, moreSubtractBtn, moreIntersectBtn, moreCompoundBtn, moreOffsetBtn, moreOutlineBtn];
 
   // ── Enable/disable buttons based on current paper.js selection ─────────
   // Runs fn after React's next two paint frames. This is necessary because
@@ -167,7 +166,8 @@ export default async function ({ addon, msg }) {
       (item) => item instanceof paper.PointText && item.parent instanceof paper.Layer
     ).length;
     const offsetTargets = offsetControls.getExpandTargets(paper);
-    offsetControls.setOutlineExpandButtonEnabled(offsetTargets.some((item) => offsetControls.hasExpandableStrokeInItem(item, paper)));
+    const canOutlineStroke = offsetTargets.some((item) => offsetControls.hasExpandableStrokeInItem(item, paper));
+    offsetControls.setOutlineExpandButtonEnabled(canOutlineStroke);
     const hasMultiple = sel.length >= 2;
     const hasCompound = sel.some((item) => item instanceof paper.CompoundPath);
     const hasPaths = sel.some((item) => item instanceof paper.Path);
@@ -177,7 +177,7 @@ export default async function ({ addon, msg }) {
       if (op === "unite" && paintModifier) return offsetTargets.length > 0;
       if (op === "unite") return textCount >= 1 || effectiveLeafCount >= 2;
       if (op === "offset") return offsetTargets.length > 0;
-      if (op === "expand") return totalCount >= 1;
+      if (op === "outline-stroke") return canOutlineStroke;
       if (op === "combine" || op === "release") return totalCount >= 2 || hasCompound;
       return totalCount >= 2;
     };
@@ -516,41 +516,6 @@ export default async function ({ addon, msg }) {
     deferUpdateButtonStates();
   };
 
-  // ── Outline Expand ────────────────────────────────────────────────────────
-  // Outsets each selected shape by half its stroke width, turning the visual
-  // stroke into a filled outline. Text items are converted to paths first.
-  const performOffset = async () => {
-    const paper = await addon.tab.traps.getPaper();
-    convertTextItems(paper);
-
-    const selected = paper.project.selectedItems.filter(
-      (item) =>
-        item.layer?.data?.isPaintingLayer &&
-        (item instanceof paper.Path || item instanceof paper.CompoundPath || item instanceof paper.Group) &&
-        item.parent instanceof paper.Layer
-    );
-    if (!selected.length) return;
-
-    for (const item of selected) {
-      // Expand by half the stroke width — approximates converting the visual
-      // stroke into a filled outline. Fall back to 1px if there is no stroke.
-      // Use the item's own strokeWidth for plain paths/compounds; for Groups,
-      // offsetItem descends to each leaf which carries its own strokeWidth.
-      const amount = (item.strokeWidth ?? 0) / 2 || 1;
-      const result = offsetItem(item, amount, paper);
-      if (!result) continue;
-      const idx = item.index;
-      const layer = item.layer;
-      item.selected = false;
-      item.remove();
-      layer.insertChild(idx, result);
-      result.selected = true;
-    }
-
-    triggerUpdateImage();
-    deferUpdateButtonStates();
-  };
-
   // ── Open / Close ──────────────────────────────────────────────────────────
   // Toggles selected paths between open and closed.
   // CLOSING: sets closed = true (straight line back to start).
@@ -758,7 +723,7 @@ export default async function ({ addon, msg }) {
       if (inputGroupClasses.length) {
         booleanOpsGroup.classList.add(...inputGroupClasses);
         compoundGroup.classList.add(...inputGroupClasses);
-        expandGroup.classList.add(...inputGroupClasses);
+        offsetGroup.classList.add(...inputGroupClasses);
       }
       // Separates the boolean-set ops group and the compound group from the one after it.
       if (dashedBorderClass) {
