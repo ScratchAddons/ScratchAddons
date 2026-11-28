@@ -9,7 +9,7 @@
     },
     {
       "type": "info",
-      "text": "Cut with the front shape. A line with no fill cuts its drawn width. Ctrl-click (Command-click on Mac) to include outlines on filled cutters. Hold Shift to cut only the back shape, or Alt (Option on Mac) to keep the cutters.",
+      "text": "Cut with the front shape, including its outline. Hold Shift to cut only the back shape, or Alt (Option on Mac) to keep the cutters.",
       "id": "infoSubtract"
     },
     {

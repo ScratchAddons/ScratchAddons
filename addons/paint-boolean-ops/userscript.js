@@ -78,7 +78,7 @@ export default async function ({ addon, msg }) {
       else if (op === "release") changed = performRelease(paper);
       else if (op === "unite") changed = performUnite(paper, e.altKey);
       else if (op === "intersect" && e.altKey) changed = performDivide(paper);
-      else changed = await performCut(paper, op, e.shiftKey, e.altKey, e.ctrlKey || e.metaKey);
+      else changed = await performCut(paper, op, e.shiftKey, e.altKey);
       if (changed) {
         triggerUpdateImage();
         deferUpdateButtonStates();
@@ -207,7 +207,7 @@ export default async function ({ addon, msg }) {
     if (modDisabledClass) compoundBtn.classList.toggle(modDisabledClass, !(totalCount >= 2 || hasCompound));
   };
 
-  const performCut = async (paper, op, shift, keep, includeOutlines) => {
+  const performCut = async (paper, op, shift, keep) => {
     const roots = getTopLevelSelected(paper);
     if (roots.length < 2) return false;
     const prepare = operationBudget(roots);
@@ -223,7 +223,7 @@ export default async function ({ addon, msg }) {
         regions.push(unionRegions(leaves.map(leaf => pathInSpace(leaf, paper)), prepare));
       } else {
         for (const leaf of leaves) {
-          if (leaf.hasStroke() && (includeOutlines || !leaf.hasFill())) painted.push(leaf);
+          if (leaf.hasStroke()) painted.push(leaf);
           else regions.push(pathInSpace(leaf, paper));
         }
       }
