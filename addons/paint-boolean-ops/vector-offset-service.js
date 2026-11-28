@@ -6,6 +6,16 @@ import {
   paperPathToData,
 } from "../../libraries/thirdparty/cs/paper-vector-offset-client.min.js";
 
+export const MAX_VECTOR_OFFSET_BATCH_JOBS = 256;
+
+// Offset uses the stored corner style even if the outline itself is invisible.
+export const cornerOptions = (item) => {
+  const join = item?.strokeJoin?.toString().toLowerCase();
+  if (join !== "miter") return { join: join === "bevel" ? "bevel" : "round" };
+  const limit = Number(item.miterLimit);
+  return { join, miterLimit: Number.isFinite(limit) && limit >= 1 ? limit : 10 };
+};
+
 const PREVIEW_DEADLINE_MS = 50;
 const COMMIT_DEADLINE_MS = 500;
 

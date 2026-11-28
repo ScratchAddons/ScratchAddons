@@ -91,6 +91,10 @@ export function getTopLevelSelected(paper) {
     .sort((a, b) => (a.isBelow(b) ? -1 : a.isAbove(b) ? 1 : 0));
 }
 
+export function getVisiblePaintTargets(paper, roots = getTopLevelSelected(paper)) {
+  return roots.filter((item) => item.visible && !item.guide);
+}
+
 export function getLeafPaths(item, paper) {
   if (item.clipMask || item.clipped) throw Error("unsupported-paint");
   return item instanceof paper.Group ? item.children.flatMap((c) => getLeafPaths(c, paper)) : [item];

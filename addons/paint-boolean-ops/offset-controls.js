@@ -1,20 +1,29 @@
 import { createOffsetPanel } from "./offset-panel.js";
-import { closeCapturedPathData, paintedUnion, insertionAnchor, traceTextContours } from "./painted-union.js";
-import { dataToPaperItem } from "../../libraries/thirdparty/cs/paper-vector-offset-client.min.js";
-import TextToPath from "./text-to-path.js";
-import {
-  VectorOffsetService,
-  createPaperGeometryJob,
-  completeOffsetFrame,
-  indexVectorOffsetResults,
-  operationPathsToPaperItem,
-} from "./vector-offset-service.js";
+import { captureOffsetArtwork, rebuildTree, referenceRadius, showOffsetOrigin } from "./offset-artwork.js";
+import { traceTextContours } from "./painted-union.js";
+import { completeOffsetFrame } from "./vector-offset-service.js";
 
-export function createOffsetControls({ addon, msg, deferUpdateButtonStates, getPaintEditorStateNode }) {
+// The scheduler has its own timeout grace. Keep the whole panel response under two seconds.
+export const PANEL_RENDER_MS = 1800;
+const STALE_RENDER_GRACE_MS = 90;
+const PIXELS_PER_SLIDER_UNIT = 100;
+const PIXEL_SLIDER_LIMIT = 50;
+const UNIT_STORAGE_KEY = "sa:pbo:expand-mode";
+
+export function createOffsetControls({
+  addon,
+  msg,
+  performOffset,
+  getPaintEditorStateNode,
+  syncSelectionDecoration,
+  commitPaintEdit,
+  deferUpdateButtonStates,
+  reportPaintFailure,
+}) {
   const {
-    panel: expandPopover,
+    panel,
     effectButtons,
-    value: expandValue,
+    value: amountInput,
     unit,
     keepInput,
     colour,
@@ -22,20 +31,20 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates, getP
     done,
     showMode,
   } = createOffsetPanel(msg);
-  let expandSlider;
+  let sliderInput;
   for (const button of effectButtons)
     button.addEventListener("click", async () => {
-      const session = expandSession;
+      const session = activeSession;
       const sticker = button.dataset.effect === "sticker";
       if (!session || session.sticker === sticker) return;
       const keep = session.sticker ? session.keepOnOffset : session.keepOriginal;
-      closeExpandPreview(false);
+      close(false);
       await performOffset(session.anchor, keep, sticker, session.sources, session.anchorRect);
     });
   // Colour changes only the backing's style. An in-flight Worker reply uses the same style on arrival.
   const updateBackingColour = () => {
-    if (!expandSession?.sticker) return;
-    const record = expandSession.records[0];
+    if (!activeSession?.sticker) return;
+    const record = activeSession.records[0];
     record.tree.fillColor = colour.value;
     if (record.preview) record.preview.fillColor = colour.value;
   };
@@ -48,7 +57,7 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates, getP
   };
 
   keepInput.addEventListener("change", () => {
-    const session = expandSession;
+    const session = activeSession;
     if (!session) return;
     session.keepOriginal = keepInput.checked;
     if (!session.completedFrame) return;
@@ -60,81 +69,69 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates, getP
     syncSelectionDecoration();
   });
 
-  let expandSession = null;
-  let expandRenderFrame = 0;
-  let vectorOffsetServicePromise = null;
-  const EXPAND_ZERO_EPSILON = 0.0001;
-  const EXPAND_PIXEL_MAX = 100;
-  const EXPAND_PIXEL_SLIDER_MAX = 50;
-  const MAX_VECTOR_OFFSET_BATCH_JOBS = 256;
-  // Leave room under two seconds for the scheduler's hard timeout grace.
-  const PANEL_RENDER_MS = 1800;
-  const STALE_RENDER_GRACE_MS = 90;
-  const COMMIT_GEOMETRY_DEADLINE_MS = 450;
-  const EXPAND_MODE_STORAGE_KEY = "sa:pbo:expand-mode";
-  let expandValueMode = "pixels";
-  let expandValueEditing = false;
+  let activeSession = null;
+  let animationFrame = 0;
+  let unitMode = "pixels";
+  let editingAmount = false;
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
   const sliderMin = -1;
   const sliderMax = 1;
-  const getExpandScaleFactor = (value) => (value <= 0 ? 1 + value : 2 ** value);
-  const getExpandSizePercent = (value) => getExpandScaleFactor(value) * 100;
-  const getExpandOffsetFactor = (value) => getExpandScaleFactor(value) - 1;
-  const getExpandAmountFromRadius = (value, radius) => getExpandOffsetFactor(value) * radius;
-  const getExpandPixelAmount = (value) => value * EXPAND_PIXEL_MAX;
-  const getExpandSliderBoundsForMode = (mode) => {
+  const scaleFactor = (value) => (value <= 0 ? 1 + value : 2 ** value);
+  const sizePercent = (value) => scaleFactor(value) * 100;
+  const distanceFromRadius = (value, radius) => (scaleFactor(value) - 1) * radius;
+  const pixelAmount = (value) => value * PIXELS_PER_SLIDER_UNIT;
+  const sliderBounds = (mode) => {
     if (mode === "pixels") {
-      const limit = EXPAND_PIXEL_SLIDER_MAX / EXPAND_PIXEL_MAX;
-      return { min: expandSession?.sticker ? 0 : -limit, max: limit };
+      const limit = PIXEL_SLIDER_LIMIT / PIXELS_PER_SLIDER_UNIT;
+      return { min: activeSession?.sticker ? 0 : -limit, max: limit };
     }
     return { min: sliderMin, max: sliderMax };
   };
-  const clampExpandSliderValueForMode = (value, mode) => {
-    const bounds = getExpandSliderBoundsForMode(mode);
+  const clampToSlider = (value, mode) => {
+    const bounds = sliderBounds(mode);
     return clamp(value, bounds.min, bounds.max);
   };
-  const syncExpandSliderBoundsForMode = (mode) => {
-    const bounds = getExpandSliderBoundsForMode(mode);
-    expandSlider.min = String(bounds.min);
-    expandSlider.max = String(bounds.max);
+  const updateSliderBounds = (mode) => {
+    const bounds = sliderBounds(mode);
+    sliderInput.min = String(bounds.min);
+    sliderInput.max = String(bounds.max);
   };
-  const readExpandMode = () => {
+  const readUnit = () => {
     try {
-      const mode = globalThis.localStorage?.getItem(EXPAND_MODE_STORAGE_KEY);
+      const mode = globalThis.localStorage?.getItem(UNIT_STORAGE_KEY);
       return mode === "percent" ? "percent" : "pixels";
     } catch {
       return "pixels";
     }
   };
-  const writeExpandMode = (mode) => {
+  const saveUnit = (mode) => {
     try {
-      globalThis.localStorage?.setItem(EXPAND_MODE_STORAGE_KEY, mode);
+      globalThis.localStorage?.setItem(UNIT_STORAGE_KEY, mode);
     } catch {
       // Ignore storage failures.
     }
   };
-  const trimTrailingZeros = (text) => text.replace(/\.0+$/, "").replace(/(\.\d*?)0+$/, "$1");
-  const formatExpandPixelText = (value) => {
-    const pxValue = Math.round(getExpandPixelAmount(value) * 100) / 100;
-    return trimTrailingZeros(pxValue.toFixed(2));
+  const formatPixels = (value) => {
+    const pxValue = Math.round(pixelAmount(value) * 100) / 100;
+    return String(pxValue);
   };
-  const formatExpandPercentText = (value) => `${Math.round(getExpandSizePercent(value))}`;
-  const getExpandModeAmount = (value, referenceRadius = null) => {
-    if (expandValueMode === "pixels") {
-      return getExpandPixelAmount(value);
+  const formatPercent = (value) => `${Math.round(sizePercent(value))}`;
+  const offsetDistance = (value, referenceRadius = null) => {
+    if (unitMode === "pixels") {
+      return pixelAmount(value);
     }
     if (!(Number.isFinite(referenceRadius) && referenceRadius > 0)) {
       return null;
     }
-    return getExpandAmountFromRadius(value, referenceRadius);
+    return distanceFromRadius(value, referenceRadius);
   };
-  const convertSliderValueForMode = (value, nextMode, referenceRadius = null) => {
-    const amount = getExpandModeAmount(value, referenceRadius);
+  const convertUnits = (value, nextMode, referenceRadius = null) => {
+    const amount = offsetDistance(value, referenceRadius);
     if (!Number.isFinite(amount)) {
       return clamp(value, sliderMin, sliderMax);
     }
     if (nextMode === "pixels") {
-      return clamp(amount / EXPAND_PIXEL_MAX, sliderMin, sliderMax);
+      return clamp(amount / PIXELS_PER_SLIDER_UNIT, sliderMin, sliderMax);
     }
     if (!(Number.isFinite(referenceRadius) && referenceRadius > 0)) {
       return clamp(value, sliderMin, sliderMax);
@@ -145,16 +142,16 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates, getP
     }
     return clamp(scale <= 1 ? scale - 1 : Math.log2(scale), sliderMin, sliderMax);
   };
-  const parseExpandValueInput = (inputValue) => {
-    if (expandValueMode === "pixels") {
+  const parseAmount = (inputValue) => {
+    if (unitMode === "pixels") {
       const numeric = Number.parseFloat(inputValue.replace(/px/gi, "").trim());
       if (!Number.isFinite(numeric)) return null;
-      return clamp(numeric / EXPAND_PIXEL_MAX, expandSession?.sticker ? 0 : -1, 1);
+      return clamp(numeric / PIXELS_PER_SLIDER_UNIT, activeSession?.sticker ? 0 : -1, 1);
     }
     const numeric = Number.parseFloat(inputValue.replace(/%/g, "").trim());
     if (!(Number.isFinite(numeric) && numeric >= 0)) return null;
-    const minPercent = getExpandSizePercent(sliderMin);
-    const maxPercent = getExpandSizePercent(sliderMax);
+    const minPercent = sizePercent(sliderMin);
+    const maxPercent = sizePercent(sliderMax);
     const clampedPercent = clamp(numeric, minPercent, maxPercent);
     return clamp(
       clampedPercent <= 100 ? clampedPercent / 100 - 1 : Math.log2(clampedPercent / 100),
@@ -162,424 +159,33 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates, getP
       sliderMax
     );
   };
-  const getExpandPreviewSignature = (value) => expandValueMode + ":" + value;
+  const signatureFor = (value) => unitMode + ":" + value;
 
-  const getExpandReferenceRadius = (item) => {
-    if (!item) return null;
-    const radius = Math.min(item.bounds.width, item.bounds.height) / 2;
-    return Number.isFinite(radius) && radius > 0 ? radius : null;
+  const hasOffset = (value) => Math.abs(value) > 0.0001;
+
+  const displayAmount = (value, force = false) => {
+    const amount = unitMode === "pixels" ? formatPixels(value) : formatPercent(value);
+    sliderInput?.setAttribute("aria-valuetext", amount + (unitMode === "pixels" ? " px" : "%"));
+    if (!editingAmount || force) amountInput.value = amount;
   };
+  unitMode = readUnit();
+  displayAmount(0);
 
-  const hasExpandDelta = (value) => Math.abs(value) > EXPAND_ZERO_EPSILON;
-
-  const updateExpandValue = (value, force = false) => {
-    const amount = expandValueMode === "pixels" ? formatExpandPixelText(value) : formatExpandPercentText(value);
-    expandSlider?.setAttribute("aria-valuetext", amount + (expandValueMode === "pixels" ? " px" : "%"));
-    if (!expandValueEditing || force) expandValue.value = amount;
-  };
-  expandValueMode = readExpandMode();
-  updateExpandValue(0);
-
-  const positionExpandPopover = () => {
-    if (!expandSession || !expandPopover.isConnected) return;
-    const live = expandSession.anchor.getBoundingClientRect();
-    const rect = live.width ? live : expandSession.anchorRect;
-    const top = Math.max(8, Math.min(window.innerHeight - expandPopover.offsetHeight - 8, rect.bottom + 8));
+  const positionPanel = () => {
+    if (!activeSession || !panel.isConnected) return;
+    const live = activeSession.anchor.getBoundingClientRect();
+    const rect = live.width ? live : activeSession.anchorRect;
+    const top = Math.max(8, Math.min(window.innerHeight - panel.offsetHeight - 8, rect.bottom + 8));
     let left = rect.left;
-    const maxLeft = Math.max(8, window.innerWidth - expandPopover.offsetWidth - 8);
+    const maxLeft = Math.max(8, window.innerWidth - panel.offsetWidth - 8);
     left = Math.max(8, Math.min(left, maxLeft));
-    expandPopover.style.top = `${top}px`;
-    expandPopover.style.left = `${left}px`;
+    panel.style.top = `${top}px`;
+    panel.style.left = `${left}px`;
   };
 
-  const getExpandTargets = (paper, selectedItems = paper.project.selectedItems) => {
-    const selectedSet = new Set(selectedItems);
-    return selectedItems
-      .filter((item) => {
-        if (
-          !item.layer?.data?.isPaintingLayer ||
-          !item.visible ||
-          item.guide ||
-          item.parent instanceof paper.CompoundPath
-        )
-          return false;
-        for (let parent = item.parent; parent; parent = parent.parent) {
-          if (selectedSet.has(parent)) return false;
-        }
-        return (
-          item instanceof paper.Path ||
-          item instanceof paper.CompoundPath ||
-          item instanceof paper.Group ||
-          item instanceof paper.Shape ||
-          item instanceof paper.PointText
-        );
-      })
-      .sort((a, b) => (a.isBelow(b) ? -1 : a.isAbove(b) ? 1 : 0));
-  };
-
-  const hasExpandableStroke = (item) => Number(item?.strokeWidth) > 0 && !!item?.strokeColor && !item.dashArray?.length;
-  const hasExpandableStrokeInItem = (item, paper) => {
-    if (item instanceof paper.Group) {
-      return item.children.some((child) => hasExpandableStrokeInItem(child, paper));
-    }
-    return hasExpandableStroke(item);
-  };
-  // Offset uses the stored corner style even if the outline itself is invisible.
-  const cornerOptions = (item) => {
-    const join = item?.strokeJoin?.toString().toLowerCase();
-    if (join !== "miter") return { join: join === "bevel" ? "bevel" : "round" };
-    const limit = Number(item.miterLimit);
-    return { join, miterLimit: Number.isFinite(limit) && limit >= 1 ? limit : 10 };
-  };
-  const resolveStrokeCap = (item) => {
-    const cap = item?.strokeCap?.toString().toLowerCase();
-    return cap === "round" || cap === "butt" || cap === "square" ? cap : "butt";
-  };
-
-  /**
-   * Lazily create the shared Worker service. A rejected setup is forgotten so
-   * a later editor mount can retry after extension or CSP state changes.
-   */
-  const ensureVectorOffsetService = async (paper) => {
-    if (!vectorOffsetServicePromise) {
-      vectorOffsetServicePromise = VectorOffsetService.create(paper);
-    }
-    try {
-      return await vectorOffsetServicePromise;
-    } catch (error) {
-      vectorOffsetServicePromise = null;
-      throw error;
-    }
-  };
-
-  /** Terminate addon-owned Workers without affecting the injected Paper scope. */
-  const disposeVectorOffsetService = () => {
-    const servicePromise = vectorOffsetServicePromise;
-    vectorOffsetServicePromise = null;
-    if (servicePromise) {
-      void servicePromise.then((service) => service.dispose()).catch(() => {});
-    }
-  };
-
-  /**
-   * Capture one selected Paper hierarchy as immutable Worker templates. Group
-   * policy stays here in the addon; the library receives only numeric leaves.
-   * Capture vector shapes now and trace editable text in the Worker on first use.
-   */
-  const captureVectorOffsetTree = (item, paper, keyState) => {
-    if (!item.visible || item.guide || item.clipMask) return { type: "preserve", source: item };
-    if (item instanceof paper.Group) {
-      return {
-        type: "group",
-        source: item,
-        children: item.children.map((child) => captureVectorOffsetTree(child, paper, keyState)),
-      };
-    }
-
-    let source = item;
-    let detachedParent = null;
-    let temporarySource = null;
-    if (item instanceof paper.Shape) {
-      temporarySource = item.toPath(false);
-      source = temporarySource;
-      detachedParent = item.parent;
-    } else if (item instanceof paper.PointText) {
-      const radius = getExpandReferenceRadius(item);
-      if (!radius || !item.content.trim() || (!item.hasFill() && !item.hasStroke()))
-        return { type: "preserve", source: item };
-      if (keyState.next >= MAX_VECTOR_OFFSET_BATCH_JOBS) {
-        keyState.limitReached = true;
-        return { type: "preserve", source: item };
-      }
-      const leaf = {
-        type: "offset",
-        source: item,
-        radius,
-        template: {
-          key: `offset-leaf-${keyState.next++}`,
-          operation: "offsetCompoundPath",
-          options: { ...cornerOptions(item), fit: "simple" },
-        },
-      };
-      keyState.text.push(leaf);
-      return leaf;
-    }
-
-    if (!(source instanceof paper.Path || source instanceof paper.CompoundPath)) {
-      temporarySource?.remove();
-      return { type: "preserve", source: item };
-    }
-
-    const radius = getExpandReferenceRadius(item);
-    const isClosed =
-      source instanceof paper.CompoundPath ? source.children.every((child) => child.closed) : source.closed;
-    if (!radius || (!item.fillColor && !isClosed) || keyState.next >= MAX_VECTOR_OFFSET_BATCH_JOBS) {
-      if (keyState.next >= MAX_VECTOR_OFFSET_BATCH_JOBS) keyState.limitReached = true;
-      temporarySource?.remove();
-      return { type: "preserve", source: item };
-    }
-
-    const key = `offset-leaf-${keyState.next++}`;
-    try {
-      const template = createPaperGeometryJob(
-        paper,
-        key,
-        source,
-        "offset",
-        0,
-        {
-          ...cornerOptions(item),
-          fit: "simple",
-        },
-        { detachedParent }
-      );
-
-      // Paper fills close an open contour visually. Capture that painted region
-      // explicitly instead of treating it as a one-sided open parallel.
-      if (item.fillColor) {
-        if ("contours" in template.path) {
-          for (const contour of template.path.contours) closeCapturedPathData(contour);
-        } else {
-          closeCapturedPathData(template.path);
-          if (template.operation === "offsetContour") template.operation = "offsetPath";
-        }
-      }
-      return { type: "offset", source: item, radius, template };
-    } catch (error) {
-      console.error("[paint-boolean-ops] Could not capture an offset leaf", error);
-      return { type: "preserve", source: item };
-    } finally {
-      temporarySource?.remove();
-    }
-  };
-
-  /** Collect captured numeric leaves in stable scene order. */
-  const collectVectorOffsetLeaves = (tree, leaves = [], visibleOnly = false) => {
-    if (visibleOnly && !tree.source.visible) return leaves;
-    if (tree.type === "group") {
-      for (const child of tree.children) collectVectorOffsetLeaves(child, leaves, visibleOnly);
-    } else if (tree.type === "offset") {
-      leaves.push(tree);
-    }
-    return leaves;
-  };
-
-  const createPreviewJobs = (trees, value) => {
-    const leaves = trees.flatMap((tree) => collectVectorOffsetLeaves(tree));
-    const amountOverride = expandValueMode === "pixels" ? getExpandPixelAmount(value) : null;
-
-    return leaves.map((leaf) => {
-      const amount = amountOverride ?? getExpandAmountFromRadius(value, leaf.radius);
-      return {
-        ...leaf.template,
-        amount,
-        options: {
-          ...leaf.template.options,
-          tolerance: 0.25,
-        },
-      };
-    });
-  };
-
-  /**
-   * Rebuild the captured scene hierarchy around detached geometry results.
-   * Leaf coordinates are mapped back into their original local space; leaves
-   * and groups retain their matrices and complete Paper attributes.
-   */
-  const rebuildVectorOffsetTree = (tree, resultMap, paper) => {
-    if (tree.type === "preserve") return tree.source.clone({ insert: false });
-    if (tree.type === "group") {
-      const group = new paper.Group({ insert: false });
-      group.copyAttributes(tree.source);
-      for (const childTree of tree.children) {
-        const child = rebuildVectorOffsetTree(childTree, resultMap, paper);
-        if (child) group.addChild(child);
-      }
-      if (group.children.length) return group;
-      group.remove();
-      return null;
-    }
-
-    const entry = resultMap.get(tree.template.key);
-    if (!entry.result.paths.length) return null;
-    if (tree.backing) {
-      return operationPathsToPaperItem(paper, entry.result.paths, tree.source.parent, {
-        fillColor: tree.fillColor,
-        strokeWidth: 0,
-      });
-    }
-    const output = operationPathsToPaperItem(paper, entry.result.paths, tree.source);
-    output.copyAttributes(tree.source);
-    output.selected = false;
-    output.visible = true;
-    return output;
-  };
-
-  /** Collect stroke-bearing leaves without flattening their scene hierarchy. */
-  const collectExpandableStrokeItems = (item, paper, items = []) => {
-    if (item instanceof paper.Group) {
-      for (const child of item.children) {
-        collectExpandableStrokeItems(child, paper, items);
-      }
-    } else if (hasExpandableStroke(item)) {
-      items.push(item);
-    }
-    return items;
-  };
-
-  // Expand a scaling stroke in its own coordinates. The filled result inherits the same transform.
-  const captureStrokeExpansion = (item, paper, key) => {
-    try {
-      const source = item.clone(false);
-      source.matrix = item.strokeScaling ? new paper.Matrix() : item.globalMatrix;
-      let path = source;
-      if (source instanceof paper.Shape) path = source.toPath(false);
-      else if (source instanceof paper.PointText) path = TextToPath.convert(source, paper);
-      if (!(path instanceof paper.Path || path instanceof paper.CompoundPath)) return null;
-      const template = createPaperGeometryJob(paper, key, path, "stroke", Number(item.strokeWidth), {
-        ...cornerOptions(item),
-        cap: resolveStrokeCap(item),
-        tolerance: 0.1,
-        fit: "simple",
-      });
-      return {
-        item,
-        strokeColor: item.strokeColor.clone(),
-        template,
-      };
-    } catch (error) {
-      console.error("[paint-boolean-ops] Could not capture a stroke leaf", error);
-      return null;
-    }
-  };
-
-  const performOutlineStroke = async () => {
-    const paper = await addon.tab.traps.getPaper();
-    const targets = getExpandTargets(paper);
-    if (!targets.length) return;
-
-    let service;
-    try {
-      service = await ensureVectorOffsetService(paper);
-      if (addon.self.disabled) return;
-    } catch (error) {
-      console.error("[paint-boolean-ops] Vector offset Worker unavailable", error);
-      return;
-    }
-
-    const editor = getPaintEditorStateNode();
-    const imageId = editor?.props.imageId;
-    const strokeItems = targets.flatMap((target) => collectExpandableStrokeItems(target, paper));
-    const boundedItems = strokeItems.slice(0, MAX_VECTOR_OFFSET_BATCH_JOBS);
-    if (strokeItems.length > boundedItems.length) {
-      console.warn(
-        `[paint-boolean-ops] Outline-to-Shape is bounded to ${MAX_VECTOR_OFFSET_BATCH_JOBS} leaves per action.`
-      );
-    }
-    const captures = boundedItems
-      .map((item, index) => captureStrokeExpansion(item, paper, `stroke-leaf-${index}`))
-      .filter(Boolean);
-    if (!captures.length) return;
-
-    const deadlineMs = Math.max(0.5, COMMIT_GEOMETRY_DEADLINE_MS / captures.length);
-    const jobs = captures.map((capture) => ({
-      ...capture.template,
-      options: { ...capture.template.options, deadlineMs },
-    }));
-    let results;
-    try {
-      results = await service.requestStrokeCommit(jobs);
-    } catch (error) {
-      console.error("[paint-boolean-ops] Outline-to-Shape Worker request failed", error);
-      return;
-    }
-
-    const resultMap = indexVectorOffsetResults(results);
-    const failed = results.filter((entry) => entry.result?.status !== "complete");
-    if (failed.length) console.warn("[paint-boolean-ops] Outline Stroke kept the original for failed paths", failed);
-    if (
-      addon.self.disabled ||
-      !editor ||
-      editor !== getPaintEditorStateNode() ||
-      editor.props.imageId !== imageId ||
-      captures.some(({ item }) => !item.isInserted() || item.project !== paper.project)
-    )
-      return;
-    const createdOutlines = [];
-    let changed = 0;
-    for (const capture of captures) {
-      const entry = resultMap.get(capture.template.key);
-      if (entry?.result?.status !== "complete" || !entry.result.paths.length) continue;
-      const projectToLocal = capture.item.strokeScaling ? null : capture.item;
-      const outline = operationPathsToPaperItem(paper, entry.result.paths, projectToLocal);
-      if (!outline) continue;
-      outline.copyAttributes(capture.item);
-      outline.fillColor = capture.strokeColor;
-      outline.strokeColor = null;
-      outline.strokeWidth = 0;
-      const wasSelected = capture.item.selected;
-      capture.item.selected = false;
-      outline.selected = wasSelected;
-      outline.insertAbove(capture.item);
-      if (wasSelected) createdOutlines.push(outline);
-      if (capture.item.fillColor) {
-        capture.item.strokeColor = null;
-        capture.item.strokeWidth = 0;
-      } else {
-        capture.item.remove();
-      }
-      changed++;
-    }
-
-    if (changed) {
-      commitPaintEdit();
-      deferUpdateButtonStates(createdOutlines.length ? createdOutlines : null);
-    }
-  };
-
-  let outlineExpandButton = null;
-  const setOutlineExpandButtonEnabled = (enabled) => {
-    if (!outlineExpandButton) return;
-    outlineExpandButton.classList.toggle("sa-pbo-outline-expand-disabled", !enabled);
-    outlineExpandButton.setAttribute("aria-disabled", enabled ? "false" : "true");
-  };
-
-  // The captured contours are already in project coordinates. Draw them on Scratch’s
-  // guide layer, which the editor excludes from costume SVGs and undo snapshots.
-  const showOffsetOrigin = (session, resultMap) => {
-    const { paper, originGuide } = session;
-    const layer = paper.project.layers.find((item) => item.data.isGuideLayer);
-    if (!layer) return;
-    for (const leaf of session.guideLeaves) {
-      const { key, path } = leaf.template;
-      const show = resultMap.has(key);
-      let mark = originGuide.children[key];
-      if (!mark && show) {
-        const outline = dataToPaperItem(paper, path.contours ?? [path], {
-          style: {
-            fillColor: null,
-            strokeColor: "#37465a",
-            strokeWidth: 1.4,
-            strokeScaling: false,
-            strokeCap: "butt",
-            dashArray: [4, 4],
-          },
-        });
-        const halo = outline.clone({ insert: false });
-        halo.strokeColor = "white";
-        halo.strokeWidth = 2.6;
-        mark = new paper.Group({ insert: false, name: key, children: [halo, outline] });
-        originGuide.addChild(mark);
-      }
-      if (mark) mark.visible = show;
-    }
-    if (!originGuide.parent && originGuide.children.length) layer.addChild(originGuide);
-    originGuide.visible = true;
-  };
-
-  const removeExpandPreviewItems = () => {
-    if (!expandSession) return;
-    for (const record of expandSession.records) {
+  const removePreviews = () => {
+    if (!activeSession) return;
+    for (const record of activeSession.records) {
       record.preview?.remove();
       record.preview = null;
     }
@@ -589,13 +195,13 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates, getP
    * Render one latest-value sample in the numeric Worker. The previous preview
    * remains visible until every leaf in the new frame has finished.
    */
-  const renderExpandPreview = async (session, value, signature) => {
-    const current = () => session === expandSession && getExpandPreviewSignature(session.value) === signature;
+  const renderPreview = async (session, value, signature) => {
+    const current = () => session === activeSession && signatureFor(session.value) === signature;
 
-    if (!hasExpandDelta(value)) {
+    if (!hasOffset(value)) {
       session.completedFrame = null;
       session.originGuide.visible = false;
-      removeExpandPreviewItems();
+      removePreviews();
       for (const record of session.records) {
         record.original.visible = true;
       }
@@ -625,18 +231,18 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates, getP
           if (!current()) return;
         }
       }
-      const jobs = createPreviewJobs(
-        session.records.map((record) => record.tree),
-        value
-      );
+      const jobs = session.leaves.map(({ template, radius }) => ({
+        ...template,
+        amount: offsetDistance(value, radius),
+      }));
       session.workerStarted = performance.now();
       const results = jobs.length ? await session.service.requestPreview(jobs, remaining()) : [];
       if (!current()) return;
 
       const resultMap = completeOffsetFrame(jobs, results);
       if (!resultMap) throw Error("paint-incomplete");
-      const previews = session.records.map((record) => rebuildVectorOffsetTree(record.tree, resultMap, session.paper));
-      removeExpandPreviewItems();
+      const previews = session.records.map((record) => rebuildTree(record.tree, resultMap, session.paper));
+      removePreviews();
       if (session.sticker) session.paper.project.deselectAll();
       for (let index = 0; index < session.records.length; index++) {
         const record = session.records[index];
@@ -653,42 +259,42 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates, getP
       }
 
       session.completedFrame = { signature, resultMap, value };
-      showOffsetOrigin(session, resultMap);
+      showOffsetOrigin(session);
       syncSelectionDecoration();
     } catch (error) {
       if (current()) reportPaintFailure(error, session.anchorRect);
     }
   };
 
-  const flushExpandPreview = async (session) => {
-    if (session !== expandSession || session.rendering) return;
+  const flushPreview = async (session) => {
+    if (session !== activeSession || session.rendering) return;
     try {
-      while (session === expandSession && session.queued !== null) {
+      while (session === activeSession && session.queued !== null) {
         const value = session.queued;
         session.queued = null;
-        const signature = getExpandPreviewSignature(value);
+        const signature = signatureFor(value);
         if (session.completedFrame?.signature === signature) continue;
         session.rendering = signature;
-        expandPopover.setAttribute("aria-busy", "true");
-        await renderExpandPreview(session, value, signature);
+        panel.setAttribute("aria-busy", "true");
+        await renderPreview(session, value, signature);
         clearTimeout(session.staleTimer);
         session.staleTimer = null;
         session.workerStarted = null;
-        if (session === expandSession && session.finishSignature === signature) {
+        if (session === activeSession && session.finishSignature === signature) {
           session.finishSignature = null;
-          if (session.completedFrame?.signature === signature) closeExpandPreview(true);
+          if (session.completedFrame?.signature === signature) close(true);
         }
       }
     } finally {
       session.rendering = null;
-      if (expandSession === session) expandPopover.removeAttribute("aria-busy");
+      if (activeSession === session) panel.removeAttribute("aria-busy");
     }
   };
 
-  const scheduleExpandPreview = (value) => {
-    const session = expandSession;
+  const schedulePreview = (value) => {
+    const session = activeSession;
     if (!session) return;
-    const signature = getExpandPreviewSignature(value);
+    const signature = signatureFor(value);
     if (session.finishSignature !== signature) session.finishSignature = null;
     // The current request will deliver this value. Clear any intermediate input.
     session.queued = signature === session.rendering ? null : value;
@@ -698,41 +304,40 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates, getP
       session.staleTimer = setTimeout(
         () => {
           session.staleTimer = null;
-          if (expandSession === session && session.rendering !== getExpandPreviewSignature(session.value)) {
+          if (activeSession === session && session.rendering !== signatureFor(session.value)) {
             session.service.cancelPreview();
           }
         },
         Math.max(0, STALE_RENDER_GRACE_MS - (performance.now() - session.workerStarted))
       );
     }
-    if (expandRenderFrame || session.rendering) return;
-    expandRenderFrame = requestAnimationFrame(() => {
-      expandRenderFrame = 0;
-      void flushExpandPreview(session);
+    if (animationFrame || session.rendering) return;
+    animationFrame = requestAnimationFrame(() => {
+      animationFrame = 0;
+      void flushPreview(session);
     });
   };
 
   // Click-away closes synchronously so the next canvas or toolbar gesture sees final artwork.
-  const closeExpandPreview = (commit) => {
-    const session = expandSession;
+  const close = (commit) => {
+    const session = activeSession;
     if (!session) return;
     const frame = session.completedFrame;
-    const shouldCommit = commit && hasExpandDelta(session.value);
-    const committedSelection = [];
+    const shouldCommit = commit && hasOffset(session.value);
 
-    expandSession = null;
+    activeSession = null;
     session.originGuide.remove();
     clearTimeout(session.staleTimer);
     if (session.workerStarted !== null) session.service.cancelPreview();
-    expandPopover.removeAttribute("aria-busy");
-    if (expandRenderFrame) {
-      cancelAnimationFrame(expandRenderFrame);
-      expandRenderFrame = 0;
+    panel.removeAttribute("aria-busy");
+    if (animationFrame) {
+      cancelAnimationFrame(animationFrame);
+      animationFrame = 0;
     }
-    expandPopover.hidden = true;
-    expandPopover.remove();
-    expandSlider.remove();
-    expandSlider = null;
+    panel.hidden = true;
+    panel.remove();
+    sliderInput.remove();
+    sliderInput = null;
 
     const resultMap = shouldCommit ? frame?.resultMap : null;
     const paper = session.paper;
@@ -761,355 +366,126 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates, getP
     for (const record of session.records) {
       record.preview?.remove();
       record.preview = null;
-      const finalItem = rebuildVectorOffsetTree(record.tree, resultMap, paper);
+      const finalItem = rebuildTree(record.tree, resultMap, paper);
       record.original.selected = false;
       if (finalItem) {
         placeOffset(finalItem, record.original, session.keepOriginal, frame.value);
         finalItem.selected = true;
         finalItem.visible = true;
-        committedSelection.push(finalItem);
       }
       if (session.keepOriginal) record.original.visible = true;
       else record.original.remove();
     }
 
     commitPaintEdit();
-    deferUpdateButtonStates(committedSelection);
   };
 
   // Done waits for this exact displayed amount using the in-flight preview.
   // Escape, a new amount, or a costume switch can cancel the pending commit.
-  const finishExpandPreview = () => {
-    const session = expandSession;
+  const finish = () => {
+    const session = activeSession;
     if (!session) return;
-    const signature = getExpandPreviewSignature(session.value);
-    if (!hasExpandDelta(session.value) || session.completedFrame?.signature === signature) {
-      closeExpandPreview(true);
+    const signature = signatureFor(session.value);
+    if (!hasOffset(session.value) || session.completedFrame?.signature === signature) {
+      close(true);
       return;
     }
     session.finishSignature = signature;
-    scheduleExpandPreview(session.value);
+    schedulePreview(session.value);
   };
-  done.addEventListener("click", finishExpandPreview);
+  done.addEventListener("click", finish);
 
-  const handleExpandPointerDown = (event) => {
-    if (!expandSession) return;
+  const onPointerDown = (event) => {
+    if (!activeSession) return;
     const target = event.target;
-    if (expandPopover.contains(target) || expandSession.anchor?.contains(target)) return;
-    closeExpandPreview(true);
+    if (panel.contains(target) || activeSession.anchor?.contains(target)) return;
+    close(true);
   };
 
-  document.addEventListener("pointerdown", handleExpandPointerDown, true);
-  window.addEventListener("resize", positionExpandPopover);
-  const commitExpandValueInput = () => {
-    if (!expandSession || !expandSlider) return;
-    const parsedValue = parseExpandValueInput(expandValue.value);
-    const currentValue = expandSession ? expandSession.value : Number(expandSlider.value);
-    const nextValue = parsedValue === null ? currentValue : parsedValue;
-
-    expandSlider.value = String(clampExpandSliderValueForMode(nextValue, expandValueMode));
-    if (expandSession) {
-      expandSession.value = nextValue;
-    }
-    updateExpandValue(nextValue, true);
-    if (expandSession) {
-      scheduleExpandPreview(nextValue);
-    }
+  document.addEventListener("pointerdown", onPointerDown, true);
+  window.addEventListener("resize", positionPanel);
+  const setAmount = (value, force = false) => {
+    activeSession.value = value;
+    sliderInput.value = String(clampToSlider(value, unitMode));
+    displayAmount(value, force);
+    schedulePreview(value);
   };
 
-  expandValue.addEventListener("focus", () => {
-    expandValueEditing = true;
-    expandValue.select();
+  amountInput.addEventListener("focus", () => {
+    editingAmount = true;
+    amountInput.select();
   });
 
-  expandValue.addEventListener("input", () => {
-    if (!expandSession) return;
-    const value = parseExpandValueInput(expandValue.value);
+  amountInput.addEventListener("input", () => {
+    if (!activeSession) return;
+    const value = parseAmount(amountInput.value);
     if (value === null) return;
-    expandSession.value = value;
-    expandSlider.value = String(clampExpandSliderValueForMode(value, expandValueMode));
-    updateExpandValue(value);
-    scheduleExpandPreview(value);
+    setAmount(value);
   });
-  expandValue.addEventListener("blur", () => {
-    commitExpandValueInput();
-    expandValueEditing = false;
+  amountInput.addEventListener("blur", () => {
+    if (activeSession) setAmount(parseAmount(amountInput.value) ?? activeSession.value, true);
+    editingAmount = false;
   });
 
-  expandValue.addEventListener("keydown", (event) => {
+  amountInput.addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
       event.preventDefault();
-      expandValue.blur();
+      amountInput.blur();
     } else if (event.key === "Escape") {
       event.preventDefault();
-      const currentValue = expandSession ? expandSession.value : Number(expandSlider.value);
-      updateExpandValue(currentValue, true);
-      expandValue.blur();
+      if (activeSession) displayAmount(activeSession.value, true);
+      amountInput.blur();
     }
   });
 
   unit.addEventListener("change", () => {
-    if (!expandSession || expandSession.sticker) return;
-    const currentValue = expandSession ? expandSession.value : Number(expandSlider.value);
-    const referenceRadius = expandSession?.referenceRadius ?? null;
+    if (!activeSession || activeSession.sticker) return;
     const nextMode = unit.value;
-    const nextValue = convertSliderValueForMode(currentValue, nextMode, referenceRadius);
-
-    expandValueMode = nextMode;
-    writeExpandMode(nextMode);
-    syncExpandSliderBoundsForMode(nextMode);
-
-    expandSlider.value = String(clampExpandSliderValueForMode(nextValue, nextMode));
-    if (expandSession) {
-      expandSession.value = nextValue;
-    }
-    updateExpandValue(nextValue, true);
-    if (expandSession) {
-      scheduleExpandPreview(nextValue);
-    }
+    const nextValue = convertUnits(activeSession.value, nextMode, activeSession.referenceRadius);
+    unitMode = nextMode;
+    saveUnit(nextMode);
+    updateSliderBounds(nextMode);
+    setAmount(nextValue, true);
   });
 
   // Release only ends the native drag. Further drags edit the same preview session.
-  const createExpandSlider = (session) => {
+  const createSlider = (session) => {
     const slider = document.createElement("input");
     slider.className = "sa-pbo-expand-slider";
     slider.type = "range";
     slider.setAttribute("aria-label", msg(session.sticker ? "border-width" : "distance"));
     slider.step = "0.01";
     slider.addEventListener("input", () => {
-      if (expandSession !== session) return;
+      if (activeSession !== session) return;
       session.value = Number(slider.value);
-      updateExpandValue(session.value);
-      scheduleExpandPreview(session.value);
+      displayAmount(session.value);
+      schedulePreview(session.value);
     });
     return slider;
   };
   // Panel keys belong to its native controls, including text editing and slider arrows.
-  expandPopover.addEventListener("keyup", (event) => event.stopPropagation());
-  expandPopover.addEventListener("keydown", (event) => {
+  panel.addEventListener("keyup", (event) => event.stopPropagation());
+  panel.addEventListener("keydown", (event) => {
     event.stopPropagation();
-    if (event.key === "Enter" && event.target !== expandValue && event.target !== expandSlider) return;
-    if (!expandSession || (event.key !== "Escape" && event.key !== "Enter")) return;
+    if (event.key === "Enter" && event.target !== amountInput && event.target !== sliderInput) return;
+    if (!activeSession || (event.key !== "Escape" && event.key !== "Enter")) return;
     event.preventDefault();
-    if (event.key === "Enter") void finishExpandPreview();
-    else closeExpandPreview(false);
+    if (event.key === "Enter") void finish();
+    else close(false);
   });
-  const injectOutlineExpandButton = (swatchRow) => {
-    if (swatchRow.querySelector(".sa-pbo-outline-expand-btn")) return;
 
-    const swatchGroups = swatchRow.querySelectorAll('div[class*="color-picker_swatches_"]');
-    if (swatchGroups.length < 2) return;
+  function open({ editor, paper, service, anchor, anchorRect, selected, keepOriginal, region, firstDeadline }) {
+    const sticker = !!region;
+    const artwork = captureOffsetArtwork(paper, selected, region, colour.value);
+    unitMode = sticker ? "pixels" : readUnit();
 
-    const sampleButton = swatchRow.querySelector('div[class*="color-picker_clickable_"]');
-    const sampleIcon = swatchRow.querySelector('img[class*="color-picker_swatch-icon_"]');
-    const sampleGroup = swatchGroups[0];
-    if (!sampleButton || !sampleIcon || !sampleGroup) return;
-
-    const slot = document.createElement("div");
-    slot.className = `${sampleGroup.className} sa-pbo-outline-expand-slot`;
-
-    const button = document.createElement("div");
-    button.className = `${sampleButton.className} sa-pbo-outline-expand-btn`;
-    button.title = msg("outline-to-shape-desc");
-    button.setAttribute("role", "button");
-    button.setAttribute("aria-label", msg("outline-to-shape"));
-    addon.tab.displayNoneWhileDisabled(button);
-
-    const icon = document.createElement("img");
-    icon.draggable = false;
-    icon.className = sampleIcon.className;
-    icon.src = `${addon.self.dir}/icons/outline-to-shape.svg`;
-
-    button.appendChild(icon);
-    slot.appendChild(button);
-    swatchGroups[0].insertAdjacentElement("afterend", slot);
-    outlineExpandButton = button;
-
-    button.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      if (addon.self.disabled) return;
-      if (button.classList.contains("sa-pbo-outline-expand-disabled")) return;
-      void performOutlineStroke();
-    });
-
-    // Reflect current selection state immediately after injecting the button.
-    deferUpdateButtonStates();
-  };
-
-  const outlineDropdownLoop = async () => {
-    while (true) {
-      const swatchRow = await addon.tab.waitForElement('div[class*="color-picker_swatch-row_"]', {
-        markAsSeen: true,
-        reduxCondition: (state) =>
-          state.scratchGui.editorTab.activeTabIndex === 1 &&
-          !state.scratchGui.mode.isPlayerOnly &&
-          !!state.scratchPaint?.modals?.strokeColor,
-      });
-      if (!addon.tab.redux.state?.scratchPaint?.modals?.strokeColor) continue;
-      injectOutlineExpandButton(swatchRow);
-    }
-  };
-
-  // ── Outline Expand Preview ───────────────────────────────────────────────
-  // Opens a temporary slider-driven preview. The current preview is committed
-  // once when the slider closes; slider value 0 restores the originals.
-  let opening = 0;
-  // Opening a silhouette can span several Worker replies. A new gesture or
-  // Escape takes precedence even when the selection itself stays the same.
-  document.addEventListener(
-    "pointerdown",
-    () => {
-      opening++;
-    },
-    true
-  );
-  document.addEventListener(
-    "keydown",
-    (event) => {
-      if (event.key === "Escape") opening++;
-    },
-    true
-  );
-  const notice = document.createElement("div");
-  notice.className = "sa-pbo-paint-notice";
-  notice.setAttribute("role", "status");
-  let noticeTimer;
-  function reportPaintFailure(error, rect) {
-    console.warn("[paint-boolean-ops] Shape operation", error);
-    notice.textContent = msg(error.message === "unsupported-paint" ? "paint-unsupported" : "paint-incomplete");
-    notice.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - 300)) + "px";
-    notice.style.top = rect.bottom + 8 + "px";
-    document.body.appendChild(notice);
-    clearTimeout(noticeTimer);
-    noticeTimer = setTimeout(() => notice.remove(), 4200);
-  }
-
-  // A late preparation must never apply to a different costume or selection.
-  function selectionIsCurrent(editor, imageId, paper, selected, undo, token) {
-    if (
-      addon.self.disabled ||
-      opening !== token ||
-      addon.tab.redux.state.scratchGui.editorTab.activeTabIndex !== 1 ||
-      editor !== getPaintEditorStateNode() ||
-      editor.props.imageId !== imageId ||
-      addon.tab.redux.state.scratchPaint.undo !== undo
-    )
-      return false;
-    const current = getExpandTargets(paper);
-    return current.length === selected.length && selected.every((item, i) => current[i] === item && item.isInserted());
-  }
-
-  // A painted cutter may finish after a costume switch, Undo, or a new gesture.
-  const preparePaintedCutter = async (paper, cutters) => {
-    const token = ++opening;
-    const selected = getExpandTargets(paper);
-    const editor = getPaintEditorStateNode();
-    if (!editor) return null;
-    const imageId = editor.props.imageId,
-      undo = addon.tab.redux.state.scratchPaint.undo;
-    const current = () => selectionIsCurrent(editor, imageId, paper, selected, undo, token);
-    try {
-      // The Worker sees these leaves individually. Their containing groups
-      // must not hide, mask or blend paint that it would otherwise capture.
-      for (const cutter of cutters) {
-        for (let p = cutter.parent; p && !(p instanceof paper.Layer); p = p.parent) {
-          if (!p.visible || !p.opacity || p.clipped || p.blendMode !== "normal") throw Error("unsupported-paint");
-        }
-      }
-      const service = await ensureVectorOffsetService(paper);
-      const region = await paintedUnion(paper, cutters, service, true);
-      if (!current()) return null;
-      return operationPathsToPaperItem(paper, region.path.contours, null);
-    } catch (error) {
-      if (current()) throw error;
-      return null;
-    }
-  };
-
-  const performPaintedUnite = async (anchor) => {
-    const rect = anchor.getBoundingClientRect();
-    const token = ++opening;
-    const paper = await addon.tab.traps.getPaper();
-    const selected = getExpandTargets(paper);
-    const editor = getPaintEditorStateNode();
-    if (!editor || !selected.length) return;
-    const imageId = editor.props.imageId,
-      undo = addon.tab.redux.state.scratchPaint.undo;
-    try {
-      const service = await ensureVectorOffsetService(paper);
-      const region = await paintedUnion(paper, selected, service, true);
-      if (!selectionIsCurrent(editor, imageId, paper, selected, undo, token)) return;
-      const base = insertionAnchor(selected);
-      const result = operationPathsToPaperItem(paper, region.path.contours, base.parent, {
-        fillColor: region.color,
-        strokeWidth: 0,
-      });
-      result.insertBelow(base);
-      paper.project.deselectAll();
-      for (const item of selected) item.remove();
-      result.selected = true;
-      commitPaintEdit();
-      deferUpdateButtonStates();
-    } catch (error) {
-      if (selectionIsCurrent(editor, imageId, paper, selected, undo, token)) reportPaintFailure(error, rect);
-    }
-  };
-
-  const performOffset = async (
-    anchor,
-    keepOriginal = false,
-    sticker = false,
-    sources,
-    anchorRect = anchor.getBoundingClientRect()
-  ) => {
-    const token = ++opening;
-    notice.remove();
-    const paper = await addon.tab.traps.getPaper();
-    if (expandSession) {
-      const wasSameAnchor = expandSession.anchor === anchor;
-      closeExpandPreview(true);
-      if (wasSameAnchor) return;
-    }
-    const selected = sources ?? getExpandTargets(paper);
-    const editor = getPaintEditorStateNode();
-    if (!editor || !selected.length) return;
-    const imageId = editor.props.imageId,
-      undo = addon.tab.redux.state.scratchPaint.undo;
-    let service, region;
-    const firstDeadline = sticker ? performance.now() + PANEL_RENDER_MS : null;
-    try {
-      service = await ensureVectorOffsetService(paper);
-      if (sticker) region = await paintedUnion(paper, selected, service, false, firstDeadline - performance.now());
-    } catch (error) {
-      if (selectionIsCurrent(editor, imageId, paper, selected, undo, token)) reportPaintFailure(error, anchorRect);
-      return;
-    }
-    if (!selectionIsCurrent(editor, imageId, paper, selected, undo, token)) return;
-    const keyState = { next: 0, limitReached: false, text: [] };
-    const base = sticker ? insertionAnchor(selected) : null;
-    const backing = sticker && {
-      type: "offset",
-      backing: true,
-      fillColor: colour.value,
-      source: base,
-      template: {
-        key: "sticker",
-        operation: "offsetCompoundPath",
-        path: region.path,
-        options: { join: "round", fit: "simple" },
-      },
-    };
-    expandValueMode = sticker ? "pixels" : readExpandMode();
-
-    expandSession = {
+    activeSession = {
       editor,
-      imageId,
+      imageId: editor.props.imageId,
       anchorRect,
       sticker,
       sources: selected,
       firstDeadline,
-      text: keyState.text,
       queued: null,
       workerStarted: null,
       keepOnOffset: keepOriginal,
@@ -1125,79 +501,40 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates, getP
       paper,
       service,
       value: 0,
-      referenceRadius: getExpandReferenceRadius(selected[0]),
-      records: sticker
-        ? [{ original: base, tree: backing, preview: null }]
-        : selected.map((original) => ({
-            original,
-            tree: captureVectorOffsetTree(original, paper, keyState),
-            preview: null,
-          })),
+      referenceRadius: referenceRadius(selected[0]),
+      ...artwork,
     };
-    // Capture visibility before previewing temporarily hides each selected original.
-    expandSession.guideLeaves = expandSession.records.flatMap(({ tree }) => collectVectorOffsetLeaves(tree, [], true));
-    if (keyState.limitReached) {
-      console.warn(
-        `[paint-boolean-ops] Offset preview is bounded to ${MAX_VECTOR_OFFSET_BATCH_JOBS} numeric leaves; ` +
-          "additional leaves are preserved unchanged."
-      );
-    }
-
     keepInput.checked = keepOriginal;
     showMode(sticker);
-    unit.value = expandValueMode;
-    expandSlider = createExpandSlider(expandSession);
-    track.append(expandSlider);
-    syncExpandSliderBoundsForMode(expandValueMode);
-    const initial = sticker ? 4 / EXPAND_PIXEL_MAX : 0;
-    expandSession.value = initial;
-    expandSlider.value = String(initial);
-    updateExpandValue(initial);
-    if (!expandPopover.isConnected) document.body.appendChild(expandPopover);
-    expandPopover.hidden = false;
-    expandSlider.focus();
-    scheduleExpandPreview(initial);
-    positionExpandPopover();
-  };
-
-  // Sync selected-items Redux state from current paper selection so the
-  // selection decoration UI redraws, without committing an undo snapshot.
-  const syncSelectionDecoration = () => {
-    const stateNode = getPaintEditorStateNode();
-    if (typeof stateNode?.props?.setSelectedItems === "function") {
-      stateNode.props.setSelectedItems(stateNode.props.format);
-    }
-  };
-
-  const commitPaintEdit = () => {
-    const editor = getPaintEditorStateNode();
-    if (!editor) return;
-    editor.handleUpdateImage();
-    syncSelectionDecoration();
-  };
+    unit.value = unitMode;
+    sliderInput = createSlider(activeSession);
+    track.append(sliderInput);
+    updateSliderBounds(unitMode);
+    const initial = sticker ? 4 / PIXELS_PER_SLIDER_UNIT : 0;
+    activeSession.value = initial;
+    sliderInput.value = String(initial);
+    displayAmount(initial);
+    if (!panel.isConnected) document.body.appendChild(panel);
+    panel.hidden = false;
+    sliderInput.focus();
+    schedulePreview(initial);
+    positionPanel();
+  }
 
   addon.tab.redux.addEventListener("statechanged", ({ detail: { prev, next } }) => {
     if (
-      expandSession &&
+      activeSession &&
       (next.scratchGui.editorTab.activeTabIndex !== 1 || prev.scratchPaint?.undo !== next.scratchPaint?.undo)
     ) {
-      closeExpandPreview(false);
+      close(false);
     }
   });
-  addon.self.addEventListener("disabled", () => {
-    closeExpandPreview(false);
-    opening++;
-    notice.remove();
-    disposeVectorOffsetService();
-  });
-  outlineDropdownLoop();
+
   return {
-    performOffset,
-    performPaintedUnite,
-    preparePaintedCutter,
-    reportPaintFailure,
-    getExpandTargets,
-    setOutlineExpandButtonEnabled,
-    hasExpandableStrokeInItem,
+    open,
+    close,
+    get anchor() {
+      return activeSession?.anchor;
+    },
   };
 }

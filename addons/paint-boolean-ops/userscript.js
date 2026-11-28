@@ -1,7 +1,13 @@
-import { createOffsetControls } from "./offset-controls.js";
+import { createPaintActions } from "./paint-actions.js";
 import { applyHotfixes } from "./hotfixes.js";
 import { createPaintToolbarController } from "./toolbar-controller.js";
-import { cleanResult, getLeafPaths, getPaintingSelected, getTopLevelSelected } from "./paper-helpers.js";
+import {
+  cleanResult,
+  getLeafPaths,
+  getPaintingSelected,
+  getTopLevelSelected,
+  getVisiblePaintTargets,
+} from "./paper-helpers.js";
 import {
   clipItem,
   divideItems,
@@ -73,13 +79,13 @@ export default async function ({ addon, msg }) {
     if (!btn) return;
     const op = btn.dataset.saOp;
     if (op === "unite" && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
-      void offsetControls.performPaintedUnite(btn);
+      void paintActions.performPaintedUnite(btn);
       return;
     }
     if (modDisabledClass && btn.classList.contains(modDisabledClass)) return;
     const rect = btn.getBoundingClientRect();
     try {
-      if (op === "offset") return await offsetControls.performOffset(btn, e.altKey);
+      if (op === "offset") return await paintActions.performOffset(btn, e.altKey);
       const paper = await addon.tab.traps.getPaper();
       let changed;
       if (op === "combine") changed = performCombine(paper);
@@ -92,7 +98,7 @@ export default async function ({ addon, msg }) {
         deferUpdateButtonStates();
       }
     } catch (error) {
-      offsetControls.reportPaintFailure(error, rect);
+      paintActions.reportPaintFailure(error, rect);
     }
   };
   shapingSection.addEventListener("click", handleClick);
@@ -149,7 +155,7 @@ export default async function ({ addon, msg }) {
   document.addEventListener("keydown", updateModifier);
   document.addEventListener("keyup", updateModifier);
   window.addEventListener("blur", updateModifier);
-  const offsetControls = createOffsetControls({ addon, msg, deferUpdateButtonStates, getPaintEditorStateNode });
+  const paintActions = createPaintActions({ addon, msg, deferUpdateButtonStates, getPaintEditorStateNode });
 
   // Reads the current paper.js selection and enables or disables each button
   // accordingly. Also morphs the Combine/Release and Open/Close buttons.
@@ -166,9 +172,8 @@ export default async function ({ addon, msg }) {
     const paper = await addon.tab.traps.getPaper();
     const sel = getTopLevelSelected(paper);
     const textCount = sel.filter((item) => item instanceof paper.PointText).length;
-    const offsetTargets = offsetControls.getExpandTargets(paper);
-    const canOutlineStroke = offsetTargets.some((item) => offsetControls.hasExpandableStrokeInItem(item, paper));
-    offsetControls.setOutlineExpandButtonEnabled(canOutlineStroke);
+    const offsetTargets = getVisiblePaintTargets(paper, sel);
+    paintActions.updateOutlineButton(offsetTargets, paper);
     const hasMultiple = sel.length >= 2;
     const hasCompound = sel.some((item) => item instanceof paper.CompoundPath);
     const hasPaths = sel.some((item) => item instanceof paper.Path);
@@ -242,7 +247,7 @@ export default async function ({ addon, msg }) {
       }
     }
     if (painted.length) {
-      const region = await offsetControls.preparePaintedCutter(paper, painted);
+      const region = await paintActions.preparePaintedCutter(paper, painted);
       if (!region) return false;
       regions.push(region);
     }
