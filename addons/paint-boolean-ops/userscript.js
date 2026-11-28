@@ -1,5 +1,4 @@
 import { createOffsetControls } from "./offset-controls.js";
-import { createPunchThrough } from "./punch-through.js";
 import { applyHotfixes } from "./hotfixes.js";
 import { createPaintToolbarController } from "./toolbar-controller.js";
 import { cleanResult, getLeafPaths, getPaintingSelected, getTopLevelSelected } from "./paper-helpers.js";
@@ -70,7 +69,6 @@ export default async function ({ addon, msg }) {
       return;
     }
     if (modDisabledClass && btn.classList.contains(modDisabledClass)) return;
-    if (btn.getAttribute("aria-disabled") === "true") return;
     const rect = btn.getBoundingClientRect();
     try {
       if (op === "offset") return await offsetControls.performOffset(btn, e.altKey);
@@ -130,31 +128,10 @@ export default async function ({ addon, msg }) {
 
   // Schedules updateButtonStates once the round-trip above has settled.
   const deferUpdateButtonStates = () => afterReduxRoundTrip(updateButtonStates);
-  const punch = createPunchThrough(addon, deferUpdateButtonStates);
-  let punchButton = null;
-  let draggingArtwork = false;
-  const showPunch = (button, shift = false) => {
-    punchButton = button;
-    punch.highlight(button, shift);
-  };
-  for (const button of [subtractBtn, moreSubtractBtn]) {
-    button.setAttribute("role", "button");
-    button.addEventListener("pointerenter", e => showPunch(button, e.shiftKey));
-    button.addEventListener("pointerleave", () => showPunch(document.activeElement === button ? button : null));
-    button.addEventListener("focus", () => showPunch(button));
-    button.addEventListener("blur", () => showPunch(null));
-    button.addEventListener("keydown", e => {
-      if (e.key !== "Enter" && e.key !== " ") return;
-      e.preventDefault();
-      e.stopPropagation();
-      if (!e.repeat) button.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: e.shiftKey, altKey: e.altKey }));
-    });
-  }
 
   let paintModifier = false;
   let divideModifier = false;
   const updateModifier = (event) => {
-    if (punchButton) showPunch(event.key === "Escape" || event.type === "blur" ? null : punchButton, !!event.shiftKey);
     const next = !!(event.ctrlKey || event.metaKey);
     if (next === paintModifier && !!event.altKey === divideModifier) return;
     divideModifier = !!event.altKey;
@@ -164,7 +141,6 @@ export default async function ({ addon, msg }) {
   document.addEventListener("keydown", updateModifier);
   document.addEventListener("keyup", updateModifier);
   window.addEventListener("blur", updateModifier);
-  window.addEventListener("resize", () => showPunch(null));
   const offsetControls = createOffsetControls({ addon, msg, deferUpdateButtonStates });
 
   // Reads the current paper.js selection and enables or disables each button
@@ -180,10 +156,6 @@ export default async function ({ addon, msg }) {
       }
     }
     const paper = await addon.tab.traps.getPaper();
-    if (!paper?.project || addon.self.disabled || addon.tab.redux.state.scratchGui.editorTab.activeTabIndex !== 1) {
-      punch.reset();
-      return;
-    }
     const sel = getTopLevelSelected(paper);
     const textCount = sel.filter(item => item instanceof paper.PointText).length;
     const offsetTargets = offsetControls.getExpandTargets(paper);
@@ -193,19 +165,10 @@ export default async function ({ addon, msg }) {
     const hasCompound = sel.some((item) => item instanceof paper.CompoundPath);
     const hasPaths = sel.some((item) => item instanceof paper.Path);
     const totalCount = sel.length;
-    const single = totalCount === 1 && !draggingArtwork && !sel[0].data.saPboExpandPreview &&
-      !document.querySelector(".sa-pbo-expand-popover:not([hidden])") ? sel[0] : null;
-    const canPunch = punch.refresh(paper, single);
-    for (const button of [subtractBtn, moreSubtractBtn]) {
-      const available = hasMultiple || canPunch;
-      button.tabIndex = available ? 0 : -1;
-      button.setAttribute("aria-disabled", String(!available));
-    }
     const effectiveLeafCount = getPaintingSelected(paper).length;
     const enabled = (op) => {
       if (op === "unite" && paintModifier) return offsetTargets.length > 0;
       if (op === "unite") return textCount >= 1 || effectiveLeafCount >= 2;
-      if (op === "subtract") return hasMultiple || canPunch;
       if (op === "intersect" && divideModifier) return effectiveLeafCount >= 2;
       if (op === "offset") return offsetTargets.length > 0;
       if (op === "combine" || op === "release") return totalCount >= 2 || hasCompound;
@@ -246,14 +209,11 @@ export default async function ({ addon, msg }) {
 
   const performCut = async (paper, op, shift, keep) => {
     const roots = getTopLevelSelected(paper);
-    if (roots.length === 1 && op === "subtract") {
-      return punch.commit(paper, roots[0], shift, keep);
-    }
     if (roots.length < 2) return false;
     const prepare = operationBudget(roots);
-    const frontCuts = op === "subtract" && !shift;
-    const targets = frontCuts ? roots.slice(0, -1) : roots.slice(0, 1);
-    const cutters = frontCuts ? roots.slice(-1) : roots.slice(1);
+    const punch = op === "subtract" && !shift;
+    const targets = punch ? roots.slice(0, -1) : roots.slice(0, 1);
+    const cutters = punch ? roots.slice(-1) : roots.slice(1);
     const regions = [];
     const painted = [];
     for (const cutter of cutters) {
@@ -281,7 +241,7 @@ export default async function ({ addon, msg }) {
       outputs.set(target, result ? [result] : []);
     }
     for (const cutter of cutters) if (!keep) outputs.set(cutter, []);
-    replaceItems(outputs, keep ? cutters : [], frontCuts || !keep);
+    replaceItems(outputs, keep ? cutters : [], punch || !keep);
     return true;
   };
 
@@ -570,19 +530,6 @@ export default async function ({ addon, msg }) {
           editorContainer = document.querySelector("[class*='paint-editor_editor-container_']");
         return editorContainer;
       };
-      document.addEventListener("pointerdown", (e) => {
-        if (!e.target.closest?.("[data-sa-op=subtract]")) showPunch(null);
-        draggingArtwork = !!e.target.closest?.("[class*='paint-editor_canvas-container_']");
-        if (draggingArtwork) punch.reset();
-      }, true);
-      const endDrag = () => {
-        if (!draggingArtwork) return;
-        draggingArtwork = false;
-        deferUpdateButtonStates();
-      };
-      window.addEventListener("pointerup", endDrag, true);
-      window.addEventListener("pointercancel", endDrag, true);
-      window.addEventListener("blur", endDrag);
       document.addEventListener("mouseup", (e) => {
         if (!addon.self.disabled && getEditorContainer()?.contains(e.target)) deferUpdateButtonStates();
       });
@@ -590,12 +537,7 @@ export default async function ({ addon, msg }) {
         if (!addon.self.disabled && getEditorContainer()?.contains(e.target)) deferUpdateButtonStates();
       });
       addon.tab.redux.addEventListener("statechanged", ({ detail }) => {
-        const historyChanged = detail.prev?.scratchPaint?.undo !== detail.next?.scratchPaint?.undo;
-        const tabChanged = detail.prev?.scratchGui?.editorTab !== detail.next?.scratchGui?.editorTab;
-        if (historyChanged || tabChanged) punch.reset();
-        if (historyChanged || tabChanged || detail.prev?.scratchPaint?.selectedItems !== detail.next?.scratchPaint?.selectedItems) {
-          deferUpdateButtonStates();
-        }
+        if (detail.prev?.scratchPaint?.selectedItems !== detail.next?.scratchPaint?.selectedItems) deferUpdateButtonStates();
       });
       updateButtonStates();
     },
