@@ -15,5 +15,9 @@
   "paint-boolean-ops/open-shape": "Open Shape",
   "paint-boolean-ops/open-shape-desc": "Open Shape splits this shape into an outline at the selected point.",
   "paint-boolean-ops/close-shape": "Close Shape",
-  "paint-boolean-ops/close-shape-desc": "Close Shape joins this outline's ends back into a shape."
+  "paint-boolean-ops/close-shape-desc": "Close Shape joins this outline's ends back into a shape.",
+  "paint-boolean-ops/offset": "Offset",
+  "paint-boolean-ops/offset-desc": "Offset - open a preview slider that contracts inward to nothing or expands outward to roughly double size; commits when closed",
+  "paint-boolean-ops/outline-to-shape": "Outline to Shape",
+  "paint-boolean-ops/outline-to-shape-desc": "Outline to Shape - separates stroke into filled outline shape siblings recursively for selected items"
 }

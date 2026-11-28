@@ -1,3 +1,4 @@
+import { createOffsetControls } from "./offset-controls.js";
 ﻿import { applyHotfixes } from "./hotfixes.js";
 import { createPaintToolbarController } from "./toolbar-controller.js";
 import {
@@ -66,7 +67,8 @@ export default async function ({ addon, msg }) {
   };
   const booleanOpsGroup = makeGroup(uniteBtn, subtractBtn, intersectBtn);
   const compoundGroup = makeGroup(compoundBtn);
-  const expandGroup = makeGroup(expandBtn);
+  const offsetBtn = makeItem("expand.svg", msg("offset"), msg("offset-desc"), "offset");
+  const expandGroup = makeGroup(expandBtn, offsetBtn);
   shapingSection.append(booleanOpsGroup, compoundGroup, expandGroup);
 
   // ── Click handler ─────────────────────────────────────────────────────
@@ -80,6 +82,7 @@ export default async function ({ addon, msg }) {
     if (op === "combine") performCombine();
     else if (op === "release") performRelease();
     else if (op === "expand") performOffset();
+    else if (op === "offset") void offsetControls.performOffset(btn);
     else if (op === "intersect" && e.altKey) performDivide();
     else if (op === "subtract" && e.shiftKey) performBooleanOp("subtract", e.altKey);
     else if (op === "subtract") performPunchThrough(e.altKey);
@@ -112,7 +115,8 @@ export default async function ({ addon, msg }) {
   const moreIntersectBtn = makeMoreItem("intersect.svg", msg("intersect"), "intersect");
   const moreCompoundBtn = makeMoreItem("combine.svg", msg("combine"), "combine");
   const moreExpandBtn = makeMoreItem("expand.svg", msg("expand"), "expand");
-  const allMoreItems = [moreUniteBtn, moreSubtractBtn, moreIntersectBtn, moreCompoundBtn, moreExpandBtn];
+  const moreOffsetBtn = makeMoreItem("expand.svg", msg("offset"), "offset");
+  const allMoreItems = [moreUniteBtn, moreSubtractBtn, moreIntersectBtn, moreCompoundBtn, moreExpandBtn, moreOffsetBtn];
 
   // ── Enable/disable buttons based on current paper.js selection ─────────
   // Runs fn after React's next two paint frames. This is necessary because
@@ -122,6 +126,8 @@ export default async function ({ addon, msg }) {
 
   // Schedules updateButtonStates once the round-trip above has settled.
   const deferUpdateButtonStates = () => afterReduxRoundTrip(updateButtonStates);
+
+  const offsetControls = createOffsetControls({ addon, msg, deferUpdateButtonStates });
 
   // Reads the current paper.js selection and enables or disables each button
   // accordingly. Also morphs the Combine/Release and Open/Close buttons.
@@ -144,35 +150,28 @@ export default async function ({ addon, msg }) {
     const textCount = paper.project.selectedItems.filter(
       (item) => item instanceof paper.PointText && item.parent instanceof paper.Layer
     ).length;
+    const offsetTargets = offsetControls.getExpandTargets(paper);
+    offsetControls.setOutlineExpandButtonEnabled(offsetTargets.some((item) => offsetControls.hasExpandableStrokeInItem(item, paper)));
     const hasMultiple = sel.length >= 2;
     const hasCompound = sel.some((item) => item instanceof paper.CompoundPath);
     const hasPaths = sel.some((item) => item instanceof paper.Path);
     const totalCount = sel.length + textCount;
-    // Count only leaves that unite would actually operate on: CompoundPaths and closed Paths.
-    // Open paths are left behind by unite, so they don't count toward the threshold.
-    const effectiveLeafCount = sel
-      .flatMap((item) => getLeafPaths(item, paper))
-      .filter((l) => l instanceof paper.CompoundPath || (l instanceof paper.Path && l.closed)).length;
+    const effectiveLeafCount = getPaintingSelected(paper).length;
+    const enabled = (op) => {
+      if (op === "unite") return textCount >= 1 || effectiveLeafCount >= 2;
+      if (op === "offset") return offsetTargets.length > 0;
+      if (op === "expand") return totalCount >= 1;
+      if (op === "combine" || op === "release") return totalCount >= 2 || hasCompound;
+      return totalCount >= 2;
+    };
     if (modDisabledClass) {
       for (const btn of shapingSection.querySelectorAll("[data-sa-op]")) {
-        const op = btn.dataset.saOp;
-        let enabled;
-        if (op === "unite") enabled = textCount >= 1 || effectiveLeafCount >= 2;
-        else if (op === "expand") enabled = totalCount >= 1;
-        else if (op === "combine" || op === "release") enabled = totalCount >= 2 || hasCompound;
-        else enabled = totalCount >= 2; // subtract, intersect
-        btn.classList.toggle(modDisabledClass, !enabled);
+        btn.classList.toggle(modDisabledClass, !enabled(btn.dataset.saOp));
       }
-      if (moreItemDisabledClasses.length) {
-        for (const btn of allMoreItems) {
-          const op = btn.dataset.saOp;
-          let enabled;
-          if (op === "unite") enabled = textCount >= 1 || effectiveLeafCount >= 2;
-          else if (op === "expand") enabled = totalCount >= 1;
-          else if (op === "combine" || op === "release") enabled = totalCount >= 2 || hasCompound;
-          else enabled = totalCount >= 2; // subtract, intersect
-          for (const cls of moreItemDisabledClasses) btn.classList.toggle(cls, !enabled);
-        }
+    }
+    for (const btn of allMoreItems) {
+      for (const cls of new Set([...moreItemDisabledClasses, modDisabledClass].filter(Boolean))) {
+        btn.classList.toggle(cls, !enabled(btn.dataset.saOp));
       }
     }
     // Compound button morphs: combine ↔ release based on selection.
@@ -769,6 +768,9 @@ export default async function ({ addon, msg }) {
       });
       document.addEventListener("keyup", (e) => {
         if (!addon.self.disabled && getEditorContainer()?.contains(e.target)) deferUpdateButtonStates();
+      });
+      addon.tab.redux.addEventListener("statechanged", ({ detail }) => {
+        if (detail.prev?.scratchPaint?.selectedItems !== detail.next?.scratchPaint?.selectedItems) deferUpdateButtonStates();
       });
       updateButtonStates();
     },

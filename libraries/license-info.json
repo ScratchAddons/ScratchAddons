@@ -38,6 +38,11 @@
   "comlink": {
     "license": "Apache-2.0"
   },
+  "paper-vector-offset": {
+    "license": "MIT",
+    "year": "2026",
+    "fullname": "Paper Vector Offset contributors"
+  },
   "Sora": {
     "license": "OFL",
     "year": "2019",

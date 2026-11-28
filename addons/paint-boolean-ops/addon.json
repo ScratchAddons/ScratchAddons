@@ -1,6 +1,6 @@
 {
   "name": "Boolean shape operations",
-  "description": "Adds shape operations to the vector costume editor: Unite, Subtract, Intersect, Combine/Release, and Expand.",
+  "description": "Adds shape operations to the vector costume editor: Unite, Subtract, Intersect, Combine/Release, Expand, Offset, and Outline to Shape.",
   "info": [
     {
       "type": "info",
