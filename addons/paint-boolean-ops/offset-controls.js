@@ -23,7 +23,29 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
   expandUnitToggle.type = "button";
   expandUnitToggle.className = "sa-pbo-expand-unit-toggle";
   let expandSlider;
-  expandPopover.append(expandValue, expandUnitToggle);
+  const keepInput = document.createElement("input");
+  keepInput.type = "checkbox";
+  keepInput.className = "sa-pbo-keep-original";
+  const keepLabel = document.createElement("label");
+  keepLabel.append(keepInput, document.createTextNode(msg("keep-original")));
+  expandPopover.append(expandValue, expandUnitToggle, keepLabel);
+
+  const placeOffset = (item, original, keep, value) => {
+    if (keep && value > 0) item.insertBelow(original);
+    else item.insertAbove(original);
+  };
+
+  keepInput.addEventListener("change", () => {
+    const session = expandSession;
+    if (!session) return;
+    session.keepOriginal = keepInput.checked;
+    if (!session.completedFrame) return;
+    for (const record of session.records) {
+      record.original.visible = session.keepOriginal;
+      if (record.preview) placeOffset(record.preview, record.original, session.keepOriginal, session.completedFrame.value);
+    }
+    syncSelectionDecoration();
+  });
 
   const expandStyle = document.createElement("style");
   expandStyle.textContent = `
@@ -726,7 +748,7 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
         const record = session.records[index];
         const preview = previews[index];
         record.original.selected = false;
-        record.original.visible = false;
+        record.original.visible = session.keepOriginal;
         record.preview = preview;
         record.previewCollapsed = !preview;
         record.previewMode = "worker";
@@ -734,10 +756,10 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
         preview.selected = true;
         preview.visible = true;
         preview.data = { ...(preview.data ?? {}), saPboExpandPreview: true };
-        preview.insertAbove(record.original);
+        placeOffset(preview, record.original, session.keepOriginal, value);
       }
 
-      session.completedFrame = { signature: previewSignature, resultMap };
+      session.completedFrame = { signature: previewSignature, resultMap, value };
       showOffsetOrigin(session, resultMap);
       syncSelectionDecoration();
       expandLastRenderedSignature = previewSignature;
@@ -810,6 +832,7 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
     expandSlider.remove();
     expandSlider = null;
 
+    let committedValue = displayed?.value;
     let resultMap = shouldCommit ? displayed?.resultMap : null;
     const useDisplayed = useDisplayedFrame
       ? displayed || session.previewFailed
@@ -821,13 +844,17 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
       try {
         if (jobs.length) {
           const results = await session.service.requestCommit(jobs, COMMIT_GEOMETRY_DEADLINE_MS);
-          resultMap = completeOffsetFrame(jobs, results, "commit") ?? resultMap;
+          const requested = completeOffsetFrame(jobs, results, "commit");
+          if (requested) {
+            resultMap = requested;
+            committedValue = session.value;
+          }
         }
       } catch (error) {
         console.warn("[paint-boolean-ops] Final offset failed; keeping the displayed shape", error);
       }
     }
-    if (!resultMap) {
+    if (!resultMap || (session.keepOriginal && ![...resultMap.values()].some(entry => entry.result.paths.length))) {
       for (const record of session.records) {
         record.preview?.remove();
         record.preview = null;
@@ -855,12 +882,13 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
       const finalItem = rebuildVectorOffsetTree(record.tree, resultMap, paper);
       record.original.selected = false;
       if (finalItem) {
-        finalItem.insertAbove(record.original);
+        placeOffset(finalItem, record.original, session.keepOriginal, committedValue);
         finalItem.selected = true;
         finalItem.visible = true;
         committedSelection.push(finalItem);
       }
-      record.original.remove();
+      if (session.keepOriginal) record.original.visible = true;
+      else record.original.remove();
     }
 
     triggerUpdateImage({ syncSelection: true });
@@ -1033,7 +1061,7 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
   // ── Outline Expand Preview ───────────────────────────────────────────────
   // Opens a temporary slider-driven preview. The current preview is committed
   // once when the slider closes; slider value 0 restores the originals.
-  const performOffset = async (anchor) => {
+  const performOffset = async (anchor, keepOriginal = false) => {
     const paper = await addon.tab.traps.getPaper();
     if (expandSession) {
       const wasSameAnchor = expandSession.anchor === anchor;
@@ -1060,6 +1088,7 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
     expandSession = {
       editor,
       imageId: editor.props.imageId,
+      keepOriginal,
       completedFrame: null,
       previewFailed: false,
       originGuide: new paper.Group({
@@ -1088,6 +1117,7 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
       );
     }
 
+    keepInput.checked = keepOriginal;
     expandSlider = createExpandSlider(expandSession);
     expandPopover.prepend(expandSlider);
     syncExpandSliderBoundsForMode(expandValueMode);

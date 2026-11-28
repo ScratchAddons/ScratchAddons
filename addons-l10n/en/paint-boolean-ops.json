@@ -17,7 +17,8 @@
   "paint-boolean-ops/close-shape": "Close Shape",
   "paint-boolean-ops/close-shape-desc": "Close Shape joins this outline's ends back into a shape.",
   "paint-boolean-ops/offset": "Offset",
-  "paint-boolean-ops/offset-desc": "Offset - open a preview slider that contracts inward to nothing or expands outward to roughly double size; commits when closed",
+  "paint-boolean-ops/offset-desc": "Grow or shrink the edges. Alt-click to keep the original.",
   "paint-boolean-ops/outline-to-shape": "Outline to Shape",
-  "paint-boolean-ops/outline-to-shape-desc": "Outline to Shape - separates stroke into filled outline shape siblings recursively for selected items"
+  "paint-boolean-ops/outline-to-shape-desc": "Outline to Shape - separates stroke into filled outline shape siblings recursively for selected items",
+  "paint-boolean-ops/keep-original": "Keep original"
 }

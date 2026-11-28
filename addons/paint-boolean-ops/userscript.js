@@ -82,7 +82,7 @@ export default async function ({ addon, msg }) {
     if (op === "combine") performCombine();
     else if (op === "release") performRelease();
     else if (op === "expand") performOffset();
-    else if (op === "offset") void offsetControls.performOffset(btn);
+    else if (op === "offset") void offsetControls.performOffset(btn, e.altKey);
     else if (op === "intersect" && e.altKey) performDivide();
     else if (op === "subtract" && e.shiftKey) performBooleanOp("subtract", e.altKey);
     else if (op === "subtract") performPunchThrough(e.altKey);
