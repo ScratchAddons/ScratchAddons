@@ -102,7 +102,7 @@ export function createPaintActions({ addon, msg, deferUpdateButtonStates, getPai
         }
       }
       const service = await getService(paper);
-      const region = await paintedUnion(paper, cutters, service, true);
+      const region = await paintedUnion(paper, cutters, service);
       if (!current()) return null;
       return operationPathsToPaperItem(paper, region.path.contours, null);
     } catch (error) {
@@ -121,7 +121,7 @@ export function createPaintActions({ addon, msg, deferUpdateButtonStates, getPai
     const current = watchSelection(editor, paper, selected, token);
     try {
       const service = await getService(paper);
-      const region = await paintedUnion(paper, selected, service, true);
+      const region = await paintedUnion(paper, selected, service);
       if (!current()) return;
       const base = insertionAnchor(selected);
       const result = operationPathsToPaperItem(paper, region.path.contours, base.parent, {
@@ -161,7 +161,12 @@ export function createPaintActions({ addon, msg, deferUpdateButtonStates, getPai
     const firstDeadline = sticker ? performance.now() + PANEL_RENDER_MS : null;
     try {
       service = await getService(paper);
-      if (sticker) region = await paintedUnion(paper, selected, service, false, firstDeadline - performance.now());
+      if (sticker) {
+        region = await paintedUnion(paper, selected, service, {
+          forSticker: true,
+          budgetMs: firstDeadline - performance.now(),
+        });
+      }
     } catch (error) {
       if (current()) reportPaintFailure(error, anchorRect);
       return;

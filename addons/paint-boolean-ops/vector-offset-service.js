@@ -36,66 +36,62 @@ export const completeOffsetFrame = (jobs, results) => {
   return null;
 };
 
-const toPaperPoint = (paper, value) => new paper.Point(value.x, value.y);
-
-// A detached shape still maps into its original parent's local coordinates.
-const createToProjectMapper =
-  (item, paper, detachedParent = null) =>
-  (value) => {
-    let point = item.localToGlobal(toPaperPoint(paper, value));
-    if (detachedParent) point = detachedParent.localToGlobal(point);
-    return { x: point.x, y: point.y };
-  };
-
-const createFromProjectMapper = (coordinateSpace, paper) => (value) => {
-  if (!coordinateSpace) return { x: value.x, y: value.y };
-  const point = coordinateSpace.globalToLocal(toPaperPoint(paper, value));
-  return { x: point.x, y: point.y };
-};
-
-// Transform each compound child separately. Its matrix can differ from the parent's.
-const paperItemToOperationData = (item, paper, { detachedParent = null } = {}) => {
-  if (item instanceof paper.Path) {
-    return paperPathToData(item, {
-      mapPoint: createToProjectMapper(item, paper, detachedParent),
+// Each contour has its own transform. A detached Paper.Shape conversion also needs its former parent.
+function readGeometry(paper, item, detachedParent) {
+  function readPath(path) {
+    return paperPathToData(path, {
+      mapPoint: ({ x, y }) => {
+        const point = path.localToGlobal(new paper.Point(x, y));
+        return detachedParent ? detachedParent.localToGlobal(point) : point;
+      },
     });
   }
   if (item instanceof paper.CompoundPath) {
-    return {
-      contours: item.children.map((child) =>
-        paperPathToData(child, {
-          mapPoint: createToProjectMapper(child, paper, detachedParent),
-        })
-      ),
-      fillRule: item.fillRule === "evenodd" ? "evenodd" : "nonzero",
-    };
+    return { contours: item.children.map(readPath), fillRule: item.fillRule === "evenodd" ? "evenodd" : "nonzero" };
   }
-  throw new TypeError("Expected a Paper Path or CompoundPath.");
+  return readPath(item);
+}
+
+// Paper paints a straight closing edge on an open fill. Make that edge explicit in the Worker copy.
+const closeFillContour = (path) => {
+  if (path.closed || !path.curves.length) return;
+  const first = path.curves[0].p0;
+  const lastCurve = path.curves.at(-1);
+  const last = lastCurve.p3;
+  const dx = first.x - last.x;
+  const dy = first.y - last.y;
+  if (Math.hypot(dx, dy) <= 0.01) {
+    lastCurve.p3 = { x: first.x, y: first.y };
+  } else {
+    path.curves.push({
+      p0: { x: last.x, y: last.y },
+      p1: { x: last.x + dx / 3, y: last.y + dy / 3 },
+      p2: { x: last.x + (2 * dx) / 3, y: last.y + (2 * dy) / 3 },
+      p3: { x: first.x, y: first.y },
+    });
+  }
+  path.closed = true;
 };
 
-// Rebuild detached geometry in the coordinate space where the caller will insert it.
-export const operationPathsToPaperItem = (paper, paths, coordinateSpace, style) => {
+export function createFillJob(paper, key, item, options, detachedParent = null) {
+  const path = readGeometry(paper, item, detachedParent);
+  for (const contour of path.contours ?? [path]) closeFillContour(contour);
+  return { key, operation: path.contours ? "offsetCompoundPath" : "offsetPath", path, amount: 0, options };
+}
+
+export function createStrokeJob(paper, key, item, width, options, detachedParent = null) {
+  const path = readGeometry(paper, item, detachedParent);
+  return { key, operation: "expandStroke", path, amount: width, options };
+}
+
+// The Worker returns project coordinates unless Outline Stroke captured a scaling stroke in local space.
+export function operationPathsToPaperItem(paper, paths, coordinateSpace, style) {
   return dataToPaperItem(paper, paths, {
     insert: false,
-    mapPoint: createFromProjectMapper(coordinateSpace, paper),
+    mapPoint: coordinateSpace ? ({ x, y }) => coordinateSpace.globalToLocal(new paper.Point(x, y)) : undefined,
     style,
   });
-};
-
-// The amount is a full width for a stroke and a signed distance for a fill.
-export const createPaperGeometryJob = (paper, key, item, kind, amount, options = {}, conversionOptions = {}) => {
-  const path = paperItemToOperationData(item, paper, conversionOptions);
-  if (kind === "stroke") {
-    return { key, operation: "expandStroke", path, amount, options };
-  }
-  if (item instanceof paper.CompoundPath) {
-    return { key, operation: "offsetCompoundPath", path, amount, options };
-  }
-  if (item.closed) {
-    return { key, operation: "offsetPath", path, amount, options };
-  }
-  return { key, operation: "offsetContour", path, amount, options };
-};
+}
 
 export class VectorOffsetService {
   // The userscript runs in the page. A Blob URL gives its Worker the same origin.
@@ -160,6 +156,7 @@ export class VectorOffsetService {
         matcher = makeStrokeMatcher(path, this.paper);
         const { output, ...sample } = matcher.capture(entry.result.paths, amount, options);
         if (matchesPaint(sample.alpha, output, sample.width, sample.height)) continue;
+        // Return control to the editor's Paper scope while the Worker traces the captured stroke.
         this.paper.activate();
         const deadlineMs = Math.min(350, end - performance.now());
         if (deadlineMs <= 0) {

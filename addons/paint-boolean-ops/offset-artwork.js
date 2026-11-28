@@ -1,8 +1,8 @@
 import { dataToPaperItem } from "../../libraries/thirdparty/cs/paper-vector-offset-client.min.js";
-import { closeCapturedPathData, insertionAnchor } from "./painted-union.js";
+import { insertionAnchor } from "./painted-union.js";
 import {
   cornerOptions,
-  createPaperGeometryJob,
+  createFillJob,
   MAX_VECTOR_OFFSET_BATCH_JOBS,
   operationPathsToPaperItem,
 } from "./vector-offset-service.js";
@@ -51,14 +51,7 @@ const captureTree = (item, paper, capture) => {
     template = { key, operation: "offsetCompoundPath", options };
   } else {
     try {
-      template = createPaperGeometryJob(paper, key, path, "offset", 0, options, {
-        detachedParent: shape ? item.parent : null,
-      });
-      // Paper implicitly closes open contours when filling them.
-      if (item.fillColor) {
-        for (const contour of template.path.contours ?? [template.path]) closeCapturedPathData(contour);
-        if (template.operation === "offsetContour") template.operation = "offsetPath";
-      }
+      template = createFillJob(paper, key, path, options, shape ? item.parent : null);
     } catch (error) {
       console.error("[paint-boolean-ops] Could not capture an offset leaf", error);
       return { type: "preserve", source: item };

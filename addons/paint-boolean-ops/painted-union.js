@@ -1,29 +1,4 @@
-import { createPaperGeometryJob } from "./vector-offset-service.js";
-
-/**
- * Close captured Paper fill geometry with an explicit cubic. Worker path
- * data requires the final curve endpoint to meet the first curve start;
- * Paper itself can render an open path as though that closing edge exists.
- */
-export const closeCapturedPathData = (path) => {
-  if (path.closed || !path.curves.length) return;
-  const first = path.curves[0].p0;
-  const lastCurve = path.curves[path.curves.length - 1];
-  const last = lastCurve.p3;
-  const dx = first.x - last.x;
-  const dy = first.y - last.y;
-  if (Math.hypot(dx, dy) <= 0.01) {
-    lastCurve.p3 = { x: first.x, y: first.y };
-  } else {
-    path.curves.push({
-      p0: { x: last.x, y: last.y },
-      p1: { x: last.x + dx / 3, y: last.y + dy / 3 },
-      p2: { x: last.x + (2 * dx) / 3, y: last.y + (2 * dy) / 3 },
-      p3: { x: first.x, y: first.y },
-    });
-  }
-  path.closed = true;
-};
+import { createFillJob, createStrokeJob, indexVectorOffsetResults } from "./vector-offset-service.js";
 
 // Place one result behind the backmost selected branch of the common parent.
 export function insertionAnchor(roots) {
@@ -37,6 +12,7 @@ export function insertionAnchor(roots) {
   return branches.reduce((bottom, item) => (item.index < bottom.index ? item : bottom));
 }
 
+// A single project-space stroke width can represent rotation and uniform scale, including a reflection.
 function strokeScale(item) {
   const m = item.globalMatrix;
   if (!item.strokeScaling) throw Error("unsupported-paint");
@@ -103,7 +79,7 @@ export async function traceTextContours(item, { hasFill, hasStroke }, service, r
 
 /** Normalize each fill with its own fill rule, expand strokes, then union their
  * consistently oriented regions. All topology and curve fitting run in the Worker. */
-export async function paintedUnion(paper, roots, service, replacing, budgetMs = 500) {
+export async function paintedUnion(paper, roots, service, { forSticker = false, budgetMs = 500 } = {}) {
   const end = performance.now() + budgetMs;
   function remaining() {
     const ms = end - performance.now();
@@ -120,7 +96,7 @@ export async function paintedUnion(paper, roots, service, replacing, budgetMs = 
     if (++count > 256) throw Error("budget-exceeded");
     remaining();
     if (!item.visible || !item.opacity) {
-      if (replacing) throw Error("unsupported-paint");
+      if (!forSticker) throw Error("unsupported-paint");
       return;
     }
     if (item.clipped || item.clipMask || item.blendMode !== "normal") throw Error("unsupported-paint");
@@ -128,60 +104,42 @@ export async function paintedUnion(paper, roots, service, replacing, budgetMs = 
       for (const child of item.children) collect(child);
       return;
     }
-    if (!replacing && item instanceof paper.PointText) {
-      const hasFill = isPainted(item.fillColor);
-      const hasStroke = item.strokeWidth > 0 && isPainted(item.strokeColor);
-      if (!item.content.trim() || (!hasFill && !hasStroke)) return;
-      if (hasStroke && item.dashArray?.length) throw Error("unsupported-paint");
-      if (!color) color = (hasFill ? item.fillColor : item.strokeColor).clone();
-      lettering.push({ key: count, item, hasFill, hasStroke });
+    const text = item instanceof paper.PointText;
+    const shape = item instanceof paper.Shape;
+    if (!(shape || item instanceof paper.Path || item instanceof paper.CompoundPath || (forSticker && text))) {
+      throw Error("unsupported-paint");
+    }
+    const hasFill = isPainted(item.fillColor);
+    const hasStroke = item.strokeWidth > 0 && isPainted(item.strokeColor);
+    if (text && !item.content.trim()) return;
+    if (hasStroke && item.dashArray?.length) throw Error("unsupported-paint");
+    if (!color && (hasFill || hasStroke)) color = (hasFill ? item.fillColor : item.strokeColor).clone();
+
+    if (text) {
+      if (hasFill || hasStroke) lettering.push({ key: count, item, hasFill, hasStroke });
       return;
     }
-    const shape = item instanceof paper.Shape;
     const path = shape ? item.toPath(false) : item;
-    if (!(path instanceof paper.Path || path instanceof paper.CompoundPath)) throw Error("unsupported-paint");
-    try {
-      const parts = path instanceof paper.CompoundPath ? path.children : [path];
-      for (const part of parts) {
-        curves += part.segments.length;
-        if (curves > 2048) throw Error("budget-exceeded");
-      }
-      const hasFill = isPainted(item.fillColor);
-      const hasStroke = item.strokeWidth > 0 && isPainted(item.strokeColor);
-      if (!hasFill && !hasStroke && replacing) throw Error("unsupported-paint");
-      if (!color && (hasFill || hasStroke)) color = (hasFill ? item.fillColor : item.strokeColor).clone();
-      const options = { fit: "simple", tolerance: 0.1 };
-      const space = shape ? { detachedParent: item.parent } : {};
-      if (hasFill) {
-        const job = createPaperGeometryJob(paper, count, path, "offset", 0, options, space);
-        for (const c of job.path.contours ?? [job.path]) closeCapturedPathData(c);
-        job.operation = job.path.contours ? "offsetCompoundPath" : "offsetPath";
-        fills.push(job);
-      }
-      if (hasStroke) {
-        if (item.dashArray?.length) throw Error("unsupported-paint");
-        strokes.push(
-          createPaperGeometryJob(
-            paper,
-            count,
-            path,
-            "stroke",
-            item.strokeWidth * strokeScale(item),
-            { ...options, join: item.strokeJoin, cap: item.strokeCap, miterLimit: item.miterLimit },
-            space
-          )
-        );
-      }
-    } finally {
-      if (shape) path.remove();
+    for (const part of path instanceof paper.CompoundPath ? path.children : [path]) {
+      curves += part.segments.length;
+      if (curves > 2048) throw Error("budget-exceeded");
+    }
+    if (!hasFill && !hasStroke && !forSticker) throw Error("unsupported-paint");
+    const parent = shape ? item.parent : null;
+    const options = { fit: "simple", tolerance: 0.1 };
+    if (hasFill) fills.push(createFillJob(paper, count, path, options, parent));
+    if (hasStroke) {
+      const width = item.strokeWidth * strokeScale(item);
+      const strokeOptions = { ...options, join: item.strokeJoin, cap: item.strokeCap, miterLimit: item.miterLimit };
+      strokes.push(createStrokeJob(paper, count, path, width, strokeOptions, parent));
     }
   }
   for (const root of roots) collect(root);
   const byLeaf = new Map();
   function completedPaths(entries, jobs) {
-    const map = new Map(entries.map((entry) => [entry.key, entry.result]));
+    const map = indexVectorOffsetResults(entries);
     return jobs.map((job) => {
-      const result = map.get(job.key);
+      const result = map.get(job.key)?.result;
       if (result?.status !== "complete") throw Error(result?.status ?? "paint-incomplete");
       return result.paths;
     });
@@ -205,8 +163,7 @@ export async function paintedUnion(paper, roots, service, replacing, budgetMs = 
   if (strokes.length) accept(await service.requestStrokeCommit(strokes, remaining()), strokes);
   let regions = [...byLeaf.values()].filter((paths) => paths.length);
   if (!regions.length) throw Error("empty-paint");
-  // Merge nearby pieces before gathering the entire selection. Overlapping
-  // face details then disappear before they exhaust a single job's vertex limit.
+  // Union pairs first so overlapping details disappear before a larger group hits the curve limit.
   do {
     const jobs = [];
     for (let i = 0; i < regions.length; i += 2) {

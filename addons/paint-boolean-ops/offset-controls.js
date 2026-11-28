@@ -7,6 +7,7 @@ import { completeOffsetFrame } from "./vector-offset-service.js";
 export const PANEL_RENDER_MS = 1800;
 const STALE_RENDER_GRACE_MS = 90;
 const PIXELS_PER_SLIDER_UNIT = 100;
+// Keep small adjustments easy to drag. The number field accepts distances up to 100 px.
 const PIXEL_SLIDER_LIMIT = 50;
 const UNIT_STORAGE_KEY = "sa:pbo:expand-mode";
 
@@ -74,18 +75,17 @@ export function createOffsetControls({
   let unitMode = "pixels";
   let editingAmount = false;
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
-  const sliderMin = -1;
-  const sliderMax = 1;
+  // In percent mode the midpoint is the original size. Drag left to shrink to zero, or right to double it.
   const scaleFactor = (value) => (value <= 0 ? 1 + value : 2 ** value);
   const sizePercent = (value) => scaleFactor(value) * 100;
-  const distanceFromRadius = (value, radius) => (scaleFactor(value) - 1) * radius;
+  const sliderFromScale = (scale) => clamp(scale <= 1 ? scale - 1 : Math.log2(scale), -1, 1);
   const pixelAmount = (value) => value * PIXELS_PER_SLIDER_UNIT;
   const sliderBounds = (mode) => {
     if (mode === "pixels") {
       const limit = PIXEL_SLIDER_LIMIT / PIXELS_PER_SLIDER_UNIT;
       return { min: activeSession?.sticker ? 0 : -limit, max: limit };
     }
-    return { min: sliderMin, max: sliderMax };
+    return { min: -1, max: 1 };
   };
   const clampToSlider = (value, mode) => {
     const bounds = sliderBounds(mode);
@@ -116,31 +116,15 @@ export function createOffsetControls({
     return String(pxValue);
   };
   const formatPercent = (value) => `${Math.round(sizePercent(value))}`;
-  const offsetDistance = (value, referenceRadius = null) => {
-    if (unitMode === "pixels") {
-      return pixelAmount(value);
-    }
-    if (!(Number.isFinite(referenceRadius) && referenceRadius > 0)) {
-      return null;
-    }
-    return distanceFromRadius(value, referenceRadius);
-  };
-  const convertUnits = (value, nextMode, referenceRadius = null) => {
-    const amount = offsetDistance(value, referenceRadius);
-    if (!Number.isFinite(amount)) {
-      return clamp(value, sliderMin, sliderMax);
-    }
-    if (nextMode === "pixels") {
-      return clamp(amount / PIXELS_PER_SLIDER_UNIT, sliderMin, sliderMax);
-    }
-    if (!(Number.isFinite(referenceRadius) && referenceRadius > 0)) {
-      return clamp(value, sliderMin, sliderMax);
-    }
-    const scale = amount / referenceRadius + 1;
-    if (!(scale > 0)) {
-      return sliderMin;
-    }
-    return clamp(scale <= 1 ? scale - 1 : Math.log2(scale), sliderMin, sliderMax);
+  const offsetDistance = (value, radius) =>
+    unitMode === "pixels" ? pixelAmount(value) : (scaleFactor(value) - 1) * radius;
+
+  const convertUnits = (value, nextMode, radius) => {
+    if (nextMode === unitMode || !radius) return value;
+    const distance = offsetDistance(value, radius);
+    return nextMode === "pixels"
+      ? clamp(distance / PIXELS_PER_SLIDER_UNIT, -1, 1)
+      : sliderFromScale(1 + distance / radius);
   };
   const parseAmount = (inputValue) => {
     if (unitMode === "pixels") {
@@ -150,14 +134,7 @@ export function createOffsetControls({
     }
     const numeric = Number.parseFloat(inputValue.replace(/%/g, "").trim());
     if (!(Number.isFinite(numeric) && numeric >= 0)) return null;
-    const minPercent = sizePercent(sliderMin);
-    const maxPercent = sizePercent(sliderMax);
-    const clampedPercent = clamp(numeric, minPercent, maxPercent);
-    return clamp(
-      clampedPercent <= 100 ? clampedPercent / 100 - 1 : Math.log2(clampedPercent / 100),
-      sliderMin,
-      sliderMax
-    );
+    return sliderFromScale(numeric / 100);
   };
   const signatureFor = (value) => unitMode + ":" + value;
 
@@ -168,8 +145,6 @@ export function createOffsetControls({
     sliderInput?.setAttribute("aria-valuetext", amount + (unitMode === "pixels" ? " px" : "%"));
     if (!editingAmount || force) amountInput.value = amount;
   };
-  unitMode = readUnit();
-  displayAmount(0);
 
   const positionPanel = () => {
     if (!activeSession || !panel.isConnected) return;
@@ -380,8 +355,7 @@ export function createOffsetControls({
     commitPaintEdit();
   };
 
-  // Done waits for this exact displayed amount using the in-flight preview.
-  // Escape, a new amount, or a costume switch can cancel the pending commit.
+  // Done waits for the requested amount. Clicking outside can commit the last complete preview immediately.
   const finish = () => {
     const session = activeSession;
     if (!session) return;
@@ -470,7 +444,7 @@ export function createOffsetControls({
     if (event.key === "Enter" && event.target !== amountInput && event.target !== sliderInput) return;
     if (!activeSession || (event.key !== "Escape" && event.key !== "Enter")) return;
     event.preventDefault();
-    if (event.key === "Enter") void finish();
+    if (event.key === "Enter") finish();
     else close(false);
   });
 

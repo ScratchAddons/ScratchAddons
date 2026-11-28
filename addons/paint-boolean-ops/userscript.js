@@ -33,33 +33,34 @@ export default async function ({ addon, msg }) {
   shapingSection.setAttribute("dir", "");
   addon.tab.displayNoneWhileDisabled(shapingSection);
 
-  // Builds one inline toolbar button (icon + label) for a shaping operation.
-  const makeItem = (iconFile, label, title, op) => {
-    const btn = document.createElement("span");
-    btn.className = "sa-shaping-item";
-    btn.setAttribute("role", "button");
-    btn.title = title;
-    btn.dataset.saOp = op;
-    const img = document.createElement("img");
-    img.className = "sa-shaping-item-icon";
-    img.draggable = false;
-    img.src = `${addon.self.dir}/icons/${iconFile}`;
-    const lbl = document.createElement("span");
-    lbl.className = "sa-shaping-item-label";
-    lbl.textContent = label;
-    btn.appendChild(img);
-    btn.appendChild(lbl);
-    return btn;
-  };
+  function createButtons(op, description) {
+    const inline = document.createElement("span");
+    inline.setAttribute("role", "button");
+    inline.dataset.saOp = op;
+    inline.title = msg(description);
+    const icon = document.createElement("img");
+    icon.draggable = false;
+    icon.src = `${addon.self.dir}/icons/${op}.svg`;
+    const label = document.createElement("span");
+    label.textContent = msg(op);
+    inline.append(icon, label);
 
-  const uniteBtn = makeItem("unite.svg", msg("unite"), msg("unite-desc"), "unite");
-  const subtractBtn = makeItem("subtract.svg", msg("subtract"), msg("subtract-alt"), "subtract");
-  const intersectBtn = makeItem("intersect.svg", msg("intersect"), msg("intersect-alt"), "intersect");
-  const compoundBtn = makeItem("combine.svg", msg("combine"), msg("combine-desc"), "combine");
-  // Each group gets native input-group classes (flex layout, inter-group spacing) once
-  // known. A dashed-border separator goes on a group div, never on a button directly -
-  // that class assumes a group-div's box model and strips borders/padding meant for
-  // separators when applied to a button (e.g. under the compact-editor addon).
+    // Scratch supplies different native classes when it mounts the More menu.
+    const more = inline.cloneNode(true);
+    addon.tab.displayNoneWhileDisabled(more);
+    inline.className = "sa-shaping-item";
+    icon.className = "sa-shaping-item-icon";
+    label.className = "sa-shaping-item-label";
+    return [inline, more];
+  }
+
+  const [uniteBtn, moreUniteBtn] = createButtons("unite", "unite-desc");
+  const [subtractBtn, moreSubtractBtn] = createButtons("subtract", "subtract-alt");
+  const [intersectBtn, moreIntersectBtn] = createButtons("intersect", "intersect-alt");
+  const [compoundBtn, moreCompoundBtn] = createButtons("combine", "combine-desc");
+  const [offsetBtn, moreOffsetBtn] = createButtons("offset", "offset-desc");
+  const allMoreItems = [moreUniteBtn, moreSubtractBtn, moreIntersectBtn, moreCompoundBtn, moreOffsetBtn];
+
   const makeGroup = (...items) => {
     const group = document.createElement("div");
     group.append(...items);
@@ -67,7 +68,6 @@ export default async function ({ addon, msg }) {
   };
   const booleanOpsGroup = makeGroup(uniteBtn, subtractBtn, intersectBtn);
   const compoundGroup = makeGroup(compoundBtn);
-  const offsetBtn = makeItem("offset.svg", msg("offset"), msg("offset-desc"), "offset");
   const offsetGroup = makeGroup(offsetBtn);
   shapingSection.append(booleanOpsGroup, compoundGroup, offsetGroup);
 
@@ -103,36 +103,8 @@ export default async function ({ addon, msg }) {
   };
   shapingSection.addEventListener("click", handleClick);
 
-  // ── More-popover item factory ──────────────────────────────────────────
-  // Builds a button matching the native More popover item structure.
-  // Disabled-state classes are copied from native items when the popover opens.
+  for (const button of allMoreItems) button.addEventListener("click", handleClick);
   let moreItemDisabledClasses = [];
-
-  const makeMoreItem = (iconFile, label, op) => {
-    const btn = document.createElement("span");
-    btn.dataset.saOp = op;
-    addon.tab.displayNoneWhileDisabled(btn);
-    const img = document.createElement("img");
-    img.draggable = false;
-    img.src = `${addon.self.dir}/icons/${iconFile}`;
-    const lbl = document.createElement("span");
-    lbl.textContent = label;
-    btn.appendChild(img);
-    btn.appendChild(lbl);
-    btn.addEventListener("click", handleClick);
-    return btn;
-  };
-
-  const moreUniteBtn = makeMoreItem("unite.svg", msg("unite"), "unite");
-  moreUniteBtn.title = msg("unite-desc");
-  const moreSubtractBtn = makeMoreItem("subtract.svg", msg("subtract"), "subtract");
-  moreSubtractBtn.title = msg("subtract-alt");
-  const moreIntersectBtn = makeMoreItem("intersect.svg", msg("intersect"), "intersect");
-  moreIntersectBtn.title = msg("intersect-alt");
-  const moreCompoundBtn = makeMoreItem("combine.svg", msg("combine"), "combine");
-  const moreOffsetBtn = makeMoreItem("offset.svg", msg("offset"), "offset");
-  moreOffsetBtn.title = msg("offset-desc");
-  const allMoreItems = [moreUniteBtn, moreSubtractBtn, moreIntersectBtn, moreCompoundBtn, moreOffsetBtn];
 
   // ── Enable/disable buttons based on current paper.js selection ─────────
   // Runs fn after React's next two paint frames. This is necessary because
@@ -171,42 +143,38 @@ export default async function ({ addon, msg }) {
     }
     const paper = await addon.tab.traps.getPaper();
     const sel = getTopLevelSelected(paper);
-    const textCount = sel.filter((item) => item instanceof paper.PointText).length;
+    const hasText = sel.some((item) => item instanceof paper.PointText);
     const offsetTargets = getVisiblePaintTargets(paper, sel);
     paintActions.updateOutlineButton(offsetTargets, paper);
     const hasMultiple = sel.length >= 2;
     const hasCompound = sel.some((item) => item instanceof paper.CompoundPath);
-    const hasPaths = sel.some((item) => item instanceof paper.Path);
-    const totalCount = sel.length;
     const effectiveLeafCount = getPaintingSelected(paper).length;
     const enabled = (op) => {
       if (op === "unite" && paintModifier) return offsetTargets.length > 0;
-      if (op === "unite") return textCount >= 1 || effectiveLeafCount >= 2;
+      if (op === "unite") return hasText || effectiveLeafCount >= 2;
       if (op === "intersect" && divideModifier) return effectiveLeafCount >= 2;
       if (op === "offset") return offsetTargets.length > 0;
-      if (op === "combine" || op === "release") return totalCount >= 2 || hasCompound;
-      return totalCount >= 2;
+      if (op === "combine" || op === "release") return hasMultiple || hasCompound;
+      return hasMultiple;
     };
     if (modDisabledClass) {
       for (const btn of shapingSection.querySelectorAll("[data-sa-op]")) {
         btn.classList.toggle(modDisabledClass, !enabled(btn.dataset.saOp));
       }
     }
+    const disabledClasses = new Set([...moreItemDisabledClasses, modDisabledClass].filter(Boolean));
     for (const btn of allMoreItems) {
-      for (const cls of new Set([...moreItemDisabledClasses, modDisabledClass].filter(Boolean))) {
+      for (const cls of disabledClasses) {
         btn.classList.toggle(cls, !enabled(btn.dataset.saOp));
       }
     }
-    // Compound button morphs: combine ↔ release based on selection.
-    const compoundOp = hasMultiple ? "combine" : hasCompound ? "release" : "combine";
-    compoundBtn.dataset.saOp = compoundOp;
-    compoundBtn.title = msg(`${compoundOp}-desc`);
-    compoundBtn.querySelector(".sa-shaping-item-icon").src = `${addon.self.dir}/icons/${compoundOp}.svg`;
-    compoundBtn.querySelector(".sa-shaping-item-label").textContent = msg(compoundOp);
-    moreCompoundBtn.dataset.saOp = compoundOp;
-    moreCompoundBtn.querySelector("img").src = `${addon.self.dir}/icons/${compoundOp}.svg`;
-    moreCompoundBtn.querySelector("span").textContent = msg(compoundOp);
-    // Open/Close button morphs: "Open Shape" when selection is closed, "Close Shape" when open.
+    const compoundOp = !hasMultiple && hasCompound ? "release" : "combine";
+    for (const button of [compoundBtn, moreCompoundBtn]) {
+      button.dataset.saOp = compoundOp;
+      button.title = msg(`${compoundOp}-desc`);
+      button.querySelector("img").src = `${addon.self.dir}/icons/${compoundOp}.svg`;
+      button.querySelector("span").textContent = msg(compoundOp);
+    }
     const paths = sel.filter((item) => item instanceof paper.Path);
     const allOpen = paths.length > 0 && paths.every((p) => !p.closed);
     const openCloseLabel = allOpen ? msg("close-shape") : msg("open-shape");
@@ -215,15 +183,15 @@ export default async function ({ addon, msg }) {
     if (modeToolsOCLbl) modeToolsOCLbl.textContent = openCloseLabel;
     if (modeToolsOCBtn) {
       modeToolsOCBtn.title = openCloseDesc;
-      if (modDisabledClass) modeToolsOCBtn.classList.toggle(modDisabledClass, !hasPaths);
+      if (modDisabledClass) modeToolsOCBtn.classList.toggle(modDisabledClass, !paths.length);
     }
-    if (modDisabledClass) compoundBtn.classList.toggle(modDisabledClass, !(totalCount >= 2 || hasCompound));
   };
 
   const performCut = async (paper, op, shift, keep) => {
     const roots = getTopLevelSelected(paper);
     if (roots.length < 2) return false;
     const prepare = operationBudget(roots);
+    // Normal Subtract cuts each selected item below the frontmost one.
     const punch = op === "subtract" && !shift;
     const targets = punch ? roots.slice(0, -1) : roots.slice(0, 1);
     const cutters = punch ? roots.slice(-1) : roots.slice(1);

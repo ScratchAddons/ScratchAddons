@@ -2,7 +2,7 @@ import TextToPath from "./text-to-path.js";
 import { getVisiblePaintTargets } from "./paper-helpers.js";
 import {
   cornerOptions,
-  createPaperGeometryJob,
+  createStrokeJob,
   indexVectorOffsetResults,
   MAX_VECTOR_OFFSET_BATCH_JOBS,
   operationPathsToPaperItem,
@@ -31,7 +31,7 @@ const captureStrokeExpansion = (item, paper, key) => {
     if (source instanceof paper.Shape) path = source.toPath(false);
     else if (source instanceof paper.PointText) path = TextToPath.convert(source, paper);
     if (!(path instanceof paper.Path || path instanceof paper.CompoundPath)) return null;
-    const template = createPaperGeometryJob(paper, key, path, "stroke", Number(item.strokeWidth), {
+    const template = createStrokeJob(paper, key, path, item.strokeWidth, {
       ...cornerOptions(item),
       cap: resolveStrokeCap(item),
       tolerance: 0.1,
@@ -71,7 +71,8 @@ export function initOutlineStroke({
     }
 
     const editor = getPaintEditorStateNode();
-    const imageId = editor?.props.imageId;
+    if (!editor) return;
+    const imageId = editor.props.imageId;
     const captures = [];
     let count = 0;
     for (const item of strokedLeaves(targets, paper)) {
@@ -86,7 +87,7 @@ export function initOutlineStroke({
     }
     if (!captures.length) return;
 
-    const deadlineMs = Math.max(0.5, COMMIT_GEOMETRY_DEADLINE_MS / captures.length);
+    const deadlineMs = COMMIT_GEOMETRY_DEADLINE_MS / captures.length;
     const jobs = captures.map((capture) => ({
       ...capture.template,
       options: { ...capture.template.options, deadlineMs },
@@ -104,7 +105,6 @@ export function initOutlineStroke({
     if (failed.length) console.warn("[paint-boolean-ops] Outline Stroke kept the original for failed paths", failed);
     if (
       addon.self.disabled ||
-      !editor ||
       editor !== getPaintEditorStateNode() ||
       editor.props.imageId !== imageId ||
       captures.some(({ item }) => !item.isInserted() || item.project !== paper.project)
@@ -116,7 +116,6 @@ export function initOutlineStroke({
       if (entry?.result?.status !== "complete" || !entry.result.paths.length) continue;
       const projectToLocal = capture.item.strokeScaling ? null : capture.item;
       const outline = operationPathsToPaperItem(paper, entry.result.paths, projectToLocal);
-      if (!outline) continue;
       outline.copyAttributes(capture.item);
       outline.fillColor = capture.strokeColor;
       outline.strokeColor = null;
@@ -125,6 +124,7 @@ export function initOutlineStroke({
       capture.item.selected = false;
       outline.selected = wasSelected;
       outline.insertAbove(capture.item);
+      // A filled shape keeps its original fill beneath the newly editable outline.
       if (capture.item.fillColor) {
         capture.item.strokeColor = null;
         capture.item.strokeWidth = 0;

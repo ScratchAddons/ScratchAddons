@@ -1,5 +1,5 @@
 import TextToPath from "./text-to-path.js";
-import { cleanResult, preprocessPaths } from "./paper-helpers.js";
+import { cleanResult, closeCoincidentEndpoints } from "./paper-helpers.js";
 
 // Copies stay detached until every selected operand has produced a result.
 // Geometry travels through project coordinates only when crossing a parent boundary.
@@ -13,7 +13,7 @@ export function pathInSpace(item, paper, matrix = item.globalMatrix) {
   }
   if (!(path instanceof paper.Path || path instanceof paper.CompoundPath)) throw Error("unsupported-paint");
   path.selected = false;
-  preprocessPaths([path], paper);
+  closeCoincidentEndpoints(path, paper);
   if (matrix) path.transform(matrix);
   return path;
 }
@@ -104,7 +104,7 @@ export function clipItem(item, regions, op, paper, check) {
 
 // Paper's area Booleans return simple, disjoint or nested contours. Each
 // outer boundary is one movable piece; its immediately contained holes travel with it.
-export function connectedPieces(region, paper) {
+function connectedPieces(region, paper) {
   if (!(region instanceof paper.CompoundPath)) return [region];
   const paths = region.removeChildren().sort((a, b) => Math.abs(b.area) - Math.abs(a.area));
   const entries = [];
@@ -123,6 +123,7 @@ export function connectedPieces(region, paper) {
     );
 }
 
+// Process back to front so each overlap inherits the style and stacking position of its visible owner.
 export function divideItems(items, paper) {
   let regions = [];
   const check = operationBudget(items);

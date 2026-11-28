@@ -1,11 +1,7 @@
-// ── Degenerate detection ───────────────────────────────────────────────
-// Checks whether a path is effectively empty — a zero-area sliver or a
-// single-point artefact left over from a boolean op.
 const isDegenerate = (r) => {
   if (!r) return true;
   if (r.children) {
-    // CompoundPath: degenerate if every child is degenerate.
-    return r.children.length === 0 || r.children.every(isDegenerate);
+    return r.children.every(isDegenerate);
   }
   // A single cubic can enclose paint. Test area against floating-point
   // precision at this contour's scale; counting anchors also rejects lenses.
@@ -31,31 +27,22 @@ export const cleanResult = (r) => {
   return r;
 };
 
-// ── Path normalisation ─────────────────────────────────────────────────
-// Fixes paths that Scratch stores as open but should be closed (e.g. circles
-// whose last point sits on top of the first). Boolean ops treat open and
-// closed paths differently, so we close them before operating.
-export const preprocessPaths = (items, paper) => {
-  for (const item of items) {
-    if (!(item instanceof paper.Path || item instanceof paper.CompoundPath)) continue;
-    const paths = item instanceof paper.CompoundPath ? item.children.slice() : [item];
-    for (const path of paths) {
-      if (!path.closed && path.segments.length >= 2) {
-        const first = path.segments[0];
-        const last = path.segments[path.segments.length - 1];
-        if (first.point.getDistance(last.point) < 0.01) {
-          first.handleIn = last.handleIn;
-          last.remove();
-          path.closed = true;
-        }
-      }
-    }
-  }
-};
+// Scratch sometimes stores a closed contour as an open path with coincident endpoints.
+const endpointsMeet = (path) =>
+  path.segments.length >= 2 && path.firstSegment.point.getDistance(path.lastSegment.point) < 0.01;
 
-// ── Selection helpers ──────────────────────────────────────────────────
-// Returns the selected closed paths and compound paths on the painting layer,
-// sorted back-to-front. Includes Scratch's pseudo-open circles.
+export function closeCoincidentEndpoints(item, paper) {
+  for (const path of item instanceof paper.CompoundPath ? item.children : [item]) {
+    if (path.closed || !endpointsMeet(path)) continue;
+    path.firstSegment.handleIn = path.lastSegment.handleIn;
+    path.lastSegment.remove();
+    path.closed = true;
+  }
+}
+
+const backToFront = (a, b) => (a.isBelow(b) ? -1 : a.isAbove(b) ? 1 : 0);
+
+// Boolean operations take whole closed shapes, including children selected through a group.
 export function getPaintingSelected(paper) {
   return paper.project.selectedItems
     .filter(
@@ -65,11 +52,9 @@ export function getPaintingSelected(paper) {
         (item instanceof paper.Shape ||
           item instanceof paper.PointText ||
           item instanceof paper.CompoundPath ||
-          (item instanceof paper.Path &&
-            (item.closed ||
-              (item.segments.length >= 2 && item.firstSegment.point.getDistance(item.lastSegment.point) < 0.01))))
+          (item instanceof paper.Path && (item.closed || endpointsMeet(item))))
     )
-    .sort((a, b) => (a.isBelow(b) ? -1 : a.isAbove(b) ? 1 : 0));
+    .sort(backToFront);
 }
 
 // Operate on selected roots. A compound's paths and a selected group's
@@ -88,7 +73,7 @@ export function getTopLevelSelected(paper) {
         item instanceof paper.PointText
       );
     })
-    .sort((a, b) => (a.isBelow(b) ? -1 : a.isAbove(b) ? 1 : 0));
+    .sort(backToFront);
 }
 
 export function getVisiblePaintTargets(paper, roots = getTopLevelSelected(paper)) {
