@@ -24,7 +24,7 @@
     },
     {
       "type": "info",
-      "text": "\"Offset\" grows or shrinks edges. Choose \"Sticker border\" to add a coloured backing. \"Outline Stroke\" turns a solid outline into an editable filled shape.",
+      "text": "\"Offset\" grows or shrinks edges. Choose \"Sticker border\" to add a coloured backing. Adjust the preview and close the panel to apply. In the Outline colour picker, \"Outline Stroke\" turns a solid outline into an editable filled shape.",
       "id": "infoOffset"
     },
     {

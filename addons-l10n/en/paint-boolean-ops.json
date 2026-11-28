@@ -31,5 +31,6 @@
   "paint-boolean-ops/grow": "Grow",
   "paint-boolean-ops/none": "None",
   "paint-boolean-ops/wider": "Wider",
-  "paint-boolean-ops/border-color": "Border color"
+  "paint-boolean-ops/border-color": "Border color",
+  "paint-boolean-ops/done": "Done"
 }

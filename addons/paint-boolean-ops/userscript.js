@@ -65,8 +65,7 @@ export default async function ({ addon, msg }) {
   const booleanOpsGroup = makeGroup(uniteBtn, subtractBtn, intersectBtn);
   const compoundGroup = makeGroup(compoundBtn);
   const offsetBtn = makeItem("offset.svg", msg("offset"), msg("offset-desc"), "offset");
-  const outlineBtn = makeItem("outline-to-shape.svg", msg("outline-to-shape"), msg("outline-to-shape-desc"), "outline-stroke");
-  const offsetGroup = makeGroup(offsetBtn, outlineBtn);
+  const offsetGroup = makeGroup(offsetBtn);
   shapingSection.append(booleanOpsGroup, compoundGroup, offsetGroup);
 
   // ── Click handler ─────────────────────────────────────────────────────
@@ -83,7 +82,6 @@ export default async function ({ addon, msg }) {
     if (modDisabledClass && btn.classList.contains(modDisabledClass)) return;
     if (op === "combine") performCombine();
     else if (op === "release") performRelease();
-    else if (op === "outline-stroke") void offsetControls.performOutlineStroke();
     else if (op === "offset") void offsetControls.performOffset(btn, e.altKey);
     else if (op === "intersect" && e.altKey) performDivide();
     else if (op === "subtract" && e.shiftKey) performBooleanOp("subtract", e.altKey);
@@ -118,10 +116,8 @@ export default async function ({ addon, msg }) {
   const moreIntersectBtn = makeMoreItem("intersect.svg", msg("intersect"), "intersect");
   const moreCompoundBtn = makeMoreItem("combine.svg", msg("combine"), "combine");
   const moreOffsetBtn = makeMoreItem("offset.svg", msg("offset"), "offset");
-  const moreOutlineBtn = makeMoreItem("outline-to-shape.svg", msg("outline-to-shape"), "outline-stroke");
-  moreOutlineBtn.title = msg("outline-to-shape-desc");
   moreOffsetBtn.title = msg("offset-desc");
-  const allMoreItems = [moreUniteBtn, moreSubtractBtn, moreIntersectBtn, moreCompoundBtn, moreOffsetBtn, moreOutlineBtn];
+  const allMoreItems = [moreUniteBtn, moreSubtractBtn, moreIntersectBtn, moreCompoundBtn, moreOffsetBtn];
 
   // ── Enable/disable buttons based on current paper.js selection ─────────
   // Runs fn after React's next two paint frames. This is necessary because
@@ -177,7 +173,6 @@ export default async function ({ addon, msg }) {
       if (op === "unite" && paintModifier) return offsetTargets.length > 0;
       if (op === "unite") return textCount >= 1 || effectiveLeafCount >= 2;
       if (op === "offset") return offsetTargets.length > 0;
-      if (op === "outline-stroke") return canOutlineStroke;
       if (op === "combine" || op === "release") return totalCount >= 2 || hasCompound;
       return totalCount >= 2;
     };

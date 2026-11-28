@@ -13,7 +13,7 @@ import {
 
 export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
   const {
-    panel: expandPopover, effectButtons, value: expandValue, unit, keepInput, colour, track, showMode,
+    panel: expandPopover, effectButtons, value: expandValue, unit, keepInput, colour, track, done, showMode,
   } = createOffsetPanel(msg);
   let expandSlider;
   for (const button of effectButtons) button.addEventListener("click", async () => {
@@ -21,7 +21,7 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
     const sticker = button.dataset.effect === "sticker";
     if (!session || session.sticker === sticker) return;
     const keep = session.sticker ? session.keepOnOffset : session.keepOriginal;
-    await closeExpandPreview(false);
+    closeExpandPreview(false);
     await performOffset(session.anchor, keep, sticker, session.sources, session.anchorRect);
   });
   // Colour changes only the backing's style. An in-flight Worker reply uses the same style on arrival.
@@ -612,7 +612,6 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
 
     if (!hasExpandDelta(value)) {
       session.completedFrame = null;
-      session.previewFailed = false;
       session.originGuide.visible = false;
       removeExpandPreviewItems();
       for (const record of session.records) {
@@ -636,7 +635,6 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
       if (!expandSession || expandSession !== session || token !== expandRenderToken) return;
 
       const resultMap = completeOffsetFrame(jobs, results, "preview");
-      session.previewFailed = !resultMap;
       if (!resultMap) return;
       const previews = session.records.map((record) =>
         rebuildVectorOffsetTree(record.tree, resultMap, session.paper)
@@ -679,7 +677,6 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
     } catch (error) {
       if (!expandSession || expandSession !== session || token !== expandRenderToken) return;
       if (error?.name === "OffsetCancelledError") return;
-      session.previewFailed = true;
       console.error("[paint-boolean-ops] Worker expand preview failed; retaining the previous frame", error);
     }
   };
@@ -714,12 +711,11 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
     });
   };
 
-  /** Commit or cancel a Worker-backed preview as one Scratch undo update. */
-  const closeExpandPreview = async (commit = true, { useDisplayedFrame = false } = {}) => {
+  // Click-away closes synchronously so the next canvas or toolbar gesture sees final artwork.
+  const closeExpandPreview = (commit, frame = expandSession?.completedFrame) => {
     const session = expandSession;
     if (!session) return;
     const shouldCommit = commit && hasExpandDelta(session.value);
-    const displayed = session.completedFrame;
     const committedSelection = [];
 
     expandSession = null;
@@ -736,47 +732,20 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
     expandSlider.remove();
     expandSlider = null;
 
-    let committedValue = displayed?.value;
-    let resultMap = shouldCommit ? displayed?.resultMap : null;
-    const useDisplayed = useDisplayedFrame
-      ? displayed || session.previewFailed
-      : displayed?.signature === getExpandPreviewSignature(session.value);
-    if (shouldCommit && !useDisplayed) {
-      // A track click can be released before its first preview. Explicit numeric
-      // entry can also request a value we have not drawn yet. Try it once.
-      const jobs = createVectorOffsetJobs(session.records.map(record => record.tree), session.value, "commit");
-      try {
-        if (jobs.length) {
-          const results = await session.service.requestCommit(jobs, COMMIT_GEOMETRY_DEADLINE_MS);
-          const requested = completeOffsetFrame(jobs, results, "commit");
-          if (requested) {
-            resultMap = requested;
-            committedValue = session.value;
-          }
-        }
-      } catch (error) {
-        console.warn("[paint-boolean-ops] Final offset failed; keeping the displayed shape", error);
-      }
-    }
-    if (!resultMap || (session.keepOriginal && ![...resultMap.values()].some(entry => entry.result.paths.length))) {
+    const resultMap = shouldCommit ? frame?.resultMap : null;
+    const paper = session.paper;
+    const current = session.editor === getPaintEditorStateNode() && session.editor.props.imageId === session.imageId &&
+      session.sources.every(source => source.isInserted() && source.project === paper.project);
+    if (!current || !resultMap || (session.keepOriginal && ![...resultMap.values()].some(entry => entry.result.paths.length))) {
       for (const record of session.records) {
         record.preview?.remove();
         record.preview = null;
         record.original.visible = true;
       }
-      for (const source of session.sources) source.selected = true;
-      syncSelectionDecoration();
-      deferUpdateButtonStates();
-      return;
-    }
-
-    const paper = session.paper;
-    if (addon.self.disabled || !session.editor || session.editor !== getPaintEditorStateNode() ||
-        session.editor.props.imageId !== session.imageId ||
-        session.sources.some(source => !source.isInserted() || source.project !== paper.project)) {
-      for (const record of session.records) {
-        record.preview?.remove();
-        record.original.visible = true;
+      if (current) {
+        for (const source of session.sources) source.selected = true;
+        syncSelectionDecoration();
+        deferUpdateButtonStates();
       }
       return;
     }
@@ -787,7 +756,7 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
       const finalItem = rebuildVectorOffsetTree(record.tree, resultMap, paper);
       record.original.selected = false;
       if (finalItem) {
-        placeOffset(finalItem, record.original, session.keepOriginal, committedValue);
+        placeOffset(finalItem, record.original, session.keepOriginal, frame.value);
         finalItem.selected = true;
         finalItem.visible = true;
         committedSelection.push(finalItem);
@@ -800,12 +769,42 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
     deferUpdateButtonStates(committedSelection);
   };
 
+  // Enter or Done immediately after typing can precede the first visible preview.
+  // Keep the session cancellable while resolving that explicitly requested amount.
+  const finishExpandPreview = async () => {
+    const session = expandSession;
+    if (!session) return;
+    const value = session.value;
+    const signature = getExpandPreviewSignature(value);
+    let requestedFrame;
+    if (hasExpandDelta(value) && session.completedFrame?.signature !== signature) {
+      if (session.finishing === signature) return;
+      session.finishing = signature;
+      try {
+        const jobs = createVectorOffsetJobs(session.records.map(record => record.tree), value, "commit");
+        if (jobs.length) {
+          const results = await session.service.requestCommit(jobs, COMMIT_GEOMETRY_DEADLINE_MS);
+          const resultMap = completeOffsetFrame(jobs, results, "commit");
+          if (resultMap) requestedFrame = { value, resultMap };
+        }
+      } catch (error) {
+        console.warn("[paint-boolean-ops] Final offset failed; keeping the displayed shape", error);
+      } finally {
+        if (session.finishing === signature) session.finishing = null;
+      }
+      if (expandSession !== session || signature !== getExpandPreviewSignature(session.value)) return;
+    }
+    // The preview may have advanced while the commit job ran. A failed job keeps the latest visible frame.
+    const displayed = session.completedFrame;
+    closeExpandPreview(true, displayed?.signature === signature ? displayed : requestedFrame ?? displayed);
+  };
+  done.addEventListener("click", finishExpandPreview);
+
   const handleExpandPointerDown = (event) => {
     if (!expandSession) return;
     const target = event.target;
     if (expandPopover.contains(target) || expandSession.anchor?.contains(target)) return;
-    const withinEditor = target.closest?.("[class*='paint-editor_editor-container_']");
-    void closeExpandPreview(!!withinEditor);
+    closeExpandPreview(true);
   };
 
   document.addEventListener("pointerdown", handleExpandPointerDown, true);
@@ -878,45 +877,30 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
     }
   });
 
-  // Removing a range during pointerup can leave its native thumb dragging in Chromium.
-  // Give each popup its own range so a previous drag cannot resume on hover.
+  // Release only ends the native drag. Further drags edit the same preview session.
   const createExpandSlider = (session) => {
     const slider = document.createElement("input");
     slider.className = "sa-pbo-expand-slider";
     slider.type = "range";
     slider.setAttribute("aria-label", msg(session.sticker ? "border-width" : "distance"));
     slider.step = "0.01";
-    let dragPointerId = null;
-    slider.addEventListener("pointerdown", (event) => {
-      if (event.isPrimary && event.button === 0) dragPointerId = event.pointerId;
-    });
     slider.addEventListener("input", () => {
       if (expandSession !== session) return;
       session.value = Number(slider.value);
       updateExpandValue(session.value);
       scheduleExpandPreview(session.value);
     });
-    const finishDrag = (event) => {
-      if (expandSession !== session || event.pointerId !== dragPointerId) return;
-      dragPointerId = null;
-      void closeExpandPreview(event.type === "pointerup", { useDisplayedFrame: true });
-    };
-    slider.addEventListener("pointerup", finishDrag);
-    slider.addEventListener("pointercancel", finishDrag);
     return slider;
   };
-  // Scratch Paint records an arrow-key nudge on keyup, even for a focused input.
-  const keepOffsetArrowsInPopup = (event) => {
-    if (event.key.startsWith("Arrow")) event.stopPropagation();
-  };
-  expandPopover.addEventListener("keydown", keepOffsetArrowsInPopup);
-  expandPopover.addEventListener("keyup", keepOffsetArrowsInPopup);
+  // Panel keys belong to its native controls, including text editing and slider arrows.
+  expandPopover.addEventListener("keyup", event => event.stopPropagation());
   expandPopover.addEventListener("keydown", (event) => {
+    event.stopPropagation();
     if (event.key === "Enter" && event.target !== expandValue && event.target !== expandSlider) return;
     if (!expandSession || (event.key !== "Escape" && event.key !== "Enter")) return;
     event.preventDefault();
-    event.stopPropagation();
-    void closeExpandPreview(event.key === "Enter");
+    if (event.key === "Enter") void finishExpandPreview();
+    else closeExpandPreview(false);
   });
   const injectOutlineExpandButton = (swatchRow) => {
     if (swatchRow.querySelector(".sa-pbo-outline-expand-btn")) return;
@@ -1041,7 +1025,7 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
     const paper = await addon.tab.traps.getPaper();
     if (expandSession) {
       const wasSameAnchor = expandSession.anchor === anchor;
-      await closeExpandPreview(true);
+      closeExpandPreview(true);
       if (wasSameAnchor) return;
     }
     const selected = sources ?? getExpandTargets(paper);
@@ -1073,7 +1057,6 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
       keepOnOffset: keepOriginal,
       keepOriginal: sticker || keepOriginal,
       completedFrame: null,
-      previewFailed: false,
       originGuide: new paper.Group({
         insert: false, guide: true, locked: true,
         data: { isHelperItem: true, saOffsetOrigin: true },
@@ -1151,12 +1134,17 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
   };
 
 
+  addon.tab.redux.addEventListener("statechanged", ({ detail: { prev, next } }) => {
+    if (expandSession && (next.scratchGui.editorTab.activeTabIndex !== 1 || prev.scratchPaint?.undo !== next.scratchPaint?.undo)) {
+      closeExpandPreview(false);
+    }
+  });
   addon.self.addEventListener("disabled", () => {
-    void closeExpandPreview(false);
+    closeExpandPreview(false);
     opening++;
     notice.remove();
     disposeVectorOffsetService();
   });
   outlineDropdownLoop();
-  return { performOffset, performOutlineStroke, performPaintedUnite, getExpandTargets, setOutlineExpandButtonEnabled, hasExpandableStrokeInItem };
+  return { performOffset, performPaintedUnite, getExpandTargets, setOutlineExpandButtonEnabled, hasExpandableStrokeInItem };
 }
