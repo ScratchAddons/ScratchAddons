@@ -2,7 +2,7 @@
   "paint-boolean-ops/unite": "Unite",
   "paint-boolean-ops/unite-desc": "Unite selected shapes. Ctrl-click (Command-click on Mac) to include painted outlines.",
   "paint-boolean-ops/subtract": "Subtract",
-  "paint-boolean-ops/subtract-alt": "Cut with the front shape, including its outline. Hold Shift to cut only the back shape, or Alt (Option on Mac) to keep the cutters.",
+  "paint-boolean-ops/subtract-alt": "Cut with the front shape, including its outline. Select just the cutter to punch through overlapping artwork below it in the same group or layer. Hold Shift to cut only the back shape, or Alt (Option on Mac) to keep the cutters.",
   "paint-boolean-ops/intersect": "Intersect",
   "paint-boolean-ops/intersect-alt": "Intersect keeps only the areas where shapes overlap. Hold Alt (Option on macOS) to divide at every intersection.",
   "paint-boolean-ops/divide": "Divide",

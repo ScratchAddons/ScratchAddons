@@ -9,7 +9,7 @@
     },
     {
       "type": "info",
-      "text": "Cut with the front shape, including its outline. Hold Shift to cut only the back shape, or Alt (Option on Mac) to keep the cutters.",
+      "text": "Cut with the front shape, including its outline. Select just the cutter to punch through overlapping artwork below it in the same group or layer. Hold Shift to cut only the back shape, or Alt (Option on Mac) to keep the cutters.",
       "id": "infoSubtract"
     },
     {

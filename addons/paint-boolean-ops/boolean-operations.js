@@ -68,6 +68,10 @@ function clipStroke(path, clip, op, paper) {
   return pieces.length === 1 ? pieces[0] : new paper.CompoundPath({ children: pieces, insert: false });
 }
 
+export function clipPath(path, clip, op, paper, strokeOnly) {
+  return strokeOnly ? clipStroke(path, clip, op, paper) : cleanResult(path[op](clip, { insert: false }));
+}
+
 export function clipItem(item, regions, op, paper, check = operationBudget([item, ...regions])) {
   if (item.clipMask || item.clipped) throw Error("unsupported-paint");
   if (item instanceof paper.Group) {
@@ -90,7 +94,7 @@ export function clipItem(item, regions, op, paper, check = operationBudget([item
       if (op === "intersect") return null;
       continue;
     }
-    result = strokeOnly ? clipStroke(result, clip, op, paper) : cleanResult(result[op](clip, { insert: false }));
+    result = clipPath(result, clip, op, paper, strokeOnly);
     if (!result) return null;
     changed = true;
   }
