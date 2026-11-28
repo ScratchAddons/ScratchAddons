@@ -54,6 +54,53 @@ function isPainted(color) {
   return true;
 }
 
+// Paper draws the actual browser font, including its stroke, alignment and line
+// spacing. Capture it once in project coordinates and trace that paint in the Worker.
+function captureStickerText(item, hasFill, hasStroke) {
+  const mask = item.clone(false);
+  mask.matrix = item.globalMatrix;
+  mask.opacity = 1;
+  mask.fillColor = hasFill ? "black" : null;
+  mask.strokeColor = hasStroke ? "black" : null;
+  const bounds = mask.drawnBounds.unite(mask.bounds).expand(4);
+  const origin = bounds.topLeft.floor();
+  const size = bounds.bottomRight.ceil().subtract(origin);
+  // Bound both the main-thread pixel read and the Worker trace. A clear rim
+  // around the letters lets the tracer close every boundary, including holes.
+  const scale = Math.min(2, 1536 / Math.max(size.x, size.y), Math.sqrt(500000 / (size.x * size.y)));
+  const raster = mask.rasterize(72 * scale, false, bounds);
+  return { canvas: raster.canvas, scale, origin: { x: origin.x, y: origin.y } };
+}
+
+// The slider must be able to offset the whole silhouette in one Worker job.
+function fitsOffsetJob(contours) {
+  return contours.length <= 32 && contours.reduce((n, p) => n + p.curves.length, 0) <= 256;
+}
+
+async function traceStickerText(text, service, remaining) {
+  remaining();
+  const { canvas, scale, origin } = captureStickerText(text.item, text.hasFill, text.hasStroke);
+  for (const divisor of [1, 2, 3]) {
+    let sample = canvas;
+    if (divisor > 1) {
+      // Resample the same ink so font hinting cannot move letters on a retry.
+      sample = document.createElement("canvas");
+      sample.width = Math.ceil(canvas.width / divisor);
+      sample.height = Math.ceil(canvas.height / divisor);
+      sample.getContext("2d").drawImage(canvas, 0, 0, canvas.width / divisor, canvas.height / divisor);
+    }
+    const { width, height } = sample;
+    if (width < 2 || height < 2) throw Error("empty-paint");
+    const alpha = sample.getContext("2d").getImageData(0, 0, width, height).data;
+    const result = await service.tracePaint({ alpha, width, height, origin, scale: scale / divisor }, remaining());
+    if (result.status === "complete") {
+      if (!result.paths.length) throw Error("empty-paint");
+      if (fitsOffsetJob(result.paths)) return result.paths;
+    } else if (result.status !== "budget-exceeded") throw Error(result.status);
+  }
+  throw Error("budget-exceeded");
+}
+
 /** Normalize each fill with its own fill rule, expand strokes, then union their
  * consistently oriented regions. All topology and curve fitting run in the Worker. */
 export async function paintedUnion(paper, roots, service, replacing) {
@@ -63,7 +110,7 @@ export async function paintedUnion(paper, roots, service, replacing) {
     if (ms <= 0) throw Error("budget-exceeded");
     return ms;
   }
-  const fills = [], strokes = [];
+  const fills = [], strokes = [], lettering = [];
   let count = 0, color = null, curves = 0;
   function collect(item) {
     if (++count > 256) throw Error("budget-exceeded");
@@ -75,6 +122,15 @@ export async function paintedUnion(paper, roots, service, replacing) {
     if (item.clipped || item.clipMask || item.blendMode !== "normal") throw Error("unsupported-paint");
     if (item instanceof paper.Group) {
       for (const child of item.children) collect(child);
+      return;
+    }
+    if (!replacing && item instanceof paper.PointText) {
+      const hasFill = isPainted(item.fillColor);
+      const hasStroke = item.strokeWidth > 0 && isPainted(item.strokeColor);
+      if (!item.content.trim() || (!hasFill && !hasStroke)) return;
+      if (hasStroke && item.dashArray?.length) throw Error("unsupported-paint");
+      if (!color) color = (hasFill ? item.fillColor : item.strokeColor).clone();
+      lettering.push({ key: count, item, hasFill, hasStroke });
       return;
     }
     const shape = item instanceof paper.Shape;
@@ -123,6 +179,15 @@ export async function paintedUnion(paper, roots, service, replacing) {
       byLeaf.set(key, [...(byLeaf.get(key) ?? []), ...paths]);
     });
   }
+  for (const text of lettering) {
+    const contours = await traceStickerText(text, service, remaining);
+    // The alpha trace already orients glyph boundaries and counters. It can
+    // feed the slider directly when there is no other artwork to union.
+    if (lettering.length === 1 && !fills.length && !strokes.length) {
+      return { path: { contours, fillRule: "nonzero" }, color, hasText: true };
+    }
+    byLeaf.set(text.key, contours);
+  }
   if (fills.length) accept(await service.requestCommit(fills, remaining()), fills);
   if (strokes.length) accept(await service.requestStrokeCommit(strokes, remaining()), strokes);
   let regions = [...byLeaf.values()].filter(paths => paths.length);
@@ -133,7 +198,7 @@ export async function paintedUnion(paper, roots, service, replacing) {
     const jobs = [];
     for (let i = 0; i < regions.length; i += 2) {
       const contours = regions[i].concat(regions[i + 1] ?? []);
-      if (contours.length > 32 || contours.reduce((n, p) => n + p.curves.length, 0) > 256) throw Error("budget-exceeded");
+      if (!fitsOffsetJob(contours)) throw Error("budget-exceeded");
       jobs.push({ key: i, operation: "offsetCompoundPath", path: { contours, fillRule: "nonzero" },
         amount: 0, options: { fit: "simple", tolerance: 0.1 } });
     }
@@ -141,5 +206,5 @@ export async function paintedUnion(paper, roots, service, replacing) {
     regions = completedPaths(entries, jobs);
     if (regions.some(paths => !paths.length)) throw Error("paint-incomplete");
   } while (regions.length > 1);
-  return { path: { contours: regions[0], fillRule: "nonzero" }, color };
+  return { path: { contours: regions[0], fillRule: "nonzero" }, color, hasText: lettering.length > 0 };
 }

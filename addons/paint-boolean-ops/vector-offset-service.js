@@ -232,6 +232,10 @@ export class VectorOffsetService {
     return this.commitWorker.requestBatch(jobs, { deadlineMs });
   }
 
+  tracePaint(mask, deadlineMs) {
+    return this.commitWorker.request("tracePaint", mask, 0, { deadlineMs });
+  }
+
   /** Closed contours use geometric paint even when Canvas draws a false inner rim.
    * For open strokes, compare with the host renderer at a bounded capture scale. */
   async requestStrokeCommit(jobs, budgetMs = COMMIT_DEADLINE_MS) {
@@ -256,7 +260,7 @@ export class VectorOffsetService {
           entry.result = { status: "budget-exceeded", paths: [] };
           continue;
         }
-        const traced = await this.commitWorker.request("tracePaint", sample, 0, { deadlineMs });
+        const traced = await this.tracePaint(sample, deadlineMs);
         if (traced.status !== "complete") { entry.result = traced; continue; }
         const check = matcher.capture(traced.paths, amount, options, sample);
         entry.result = matchesPaint(check.alpha, check.output, check.width, check.height)

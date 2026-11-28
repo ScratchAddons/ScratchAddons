@@ -64,6 +64,8 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
   const EXPAND_PIXEL_SLIDER_MAX = 50;
   const MAX_VECTOR_OFFSET_BATCH_JOBS = 256;
   const PREVIEW_GEOMETRY_DEADLINE_MS = 45;
+  // A full line of lettering can take several frames to offset in the Worker.
+  const TEXT_STICKER_PREVIEW_DEADLINE_MS = 120;
   const COMMIT_GEOMETRY_DEADLINE_MS = 450;
   const EXPAND_MODE_STORAGE_KEY = "sa:pbo:expand-mode";
   let expandValueMode = "pixels";
@@ -631,7 +633,7 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
     try {
       // The Worker debits one deadline across the batch. Expensive contours can
       // use the time that simple or already-collapsed siblings do not need.
-      const results = jobs.length ? await session.service.requestPreview(jobs, PREVIEW_GEOMETRY_DEADLINE_MS) : [];
+      const results = jobs.length ? await session.service.requestPreview(jobs, session.previewDeadlineMs) : [];
       if (!expandSession || expandSession !== session || token !== expandRenderToken) return;
 
       const resultMap = completeOffsetFrame(jobs, results, "preview");
@@ -1080,6 +1082,7 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
       anchorRect,
       sticker,
       sources: selected,
+      previewDeadlineMs: region?.hasText ? TEXT_STICKER_PREVIEW_DEADLINE_MS : PREVIEW_GEOMETRY_DEADLINE_MS,
       keepOnOffset: keepOriginal,
       keepOriginal: sticker || keepOriginal,
       completedFrame: null,
