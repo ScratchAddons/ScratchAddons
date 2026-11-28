@@ -427,28 +427,21 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates, getP
     return items;
   };
 
-  /** Capture one stroke leaf as a detached, project-coordinate Worker job. */
+  // Expand a scaling stroke in its own coordinates. The filled result inherits the same transform.
   const captureStrokeExpansion = (item, paper, key) => {
-    const shape = item instanceof paper.Shape;
-    let path = item;
     try {
-      if (shape) path = item.toPath(false);
-      else if (item instanceof paper.PointText) path = TextToPath.convert(item, paper);
+      const source = item.clone(false);
+      source.matrix = item.strokeScaling ? new paper.Matrix() : item.globalMatrix;
+      let path = source;
+      if (source instanceof paper.Shape) path = source.toPath(false);
+      else if (source instanceof paper.PointText) path = TextToPath.convert(source, paper);
       if (!(path instanceof paper.Path || path instanceof paper.CompoundPath)) return null;
-      const template = createPaperGeometryJob(
-        paper,
-        key,
-        path,
-        "stroke",
-        Number(item.strokeWidth),
-        {
-          ...cornerOptions(item),
-          cap: resolveStrokeCap(item),
-          tolerance: 0.1,
-          fit: "simple",
-        },
-        { detachedParent: shape ? item.parent : null }
-      );
+      const template = createPaperGeometryJob(paper, key, path, "stroke", Number(item.strokeWidth), {
+        ...cornerOptions(item),
+        cap: resolveStrokeCap(item),
+        tolerance: 0.1,
+        fit: "simple",
+      });
       return {
         item,
         strokeColor: item.strokeColor.clone(),
@@ -457,8 +450,6 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates, getP
     } catch (error) {
       console.error("[paint-boolean-ops] Could not capture a stroke leaf", error);
       return null;
-    } finally {
-      if (path !== item) path?.remove();
     }
   };
 
@@ -519,7 +510,8 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates, getP
     for (const capture of captures) {
       const entry = resultMap.get(capture.template.key);
       if (entry?.result?.status !== "complete" || !entry.result.paths.length) continue;
-      const outline = operationPathsToPaperItem(paper, entry.result.paths, capture.item);
+      const projectToLocal = capture.item.strokeScaling ? null : capture.item;
+      const outline = operationPathsToPaperItem(paper, entry.result.paths, projectToLocal);
       if (!outline) continue;
       outline.copyAttributes(capture.item);
       outline.fillColor = capture.strokeColor;
