@@ -9,7 +9,6 @@ export function createOffsetPanel(msg) {
   const panel = node("div", "expand-popover");
   panel.setAttribute("role", "dialog");
   panel.setAttribute("aria-label", msg("offset"));
-  panel.hidden = true;
   const modes = node("div", "effects");
   modes.setAttribute("role", "group");
   modes.setAttribute("aria-label", msg("effect"));

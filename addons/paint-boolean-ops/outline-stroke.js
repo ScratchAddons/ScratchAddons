@@ -8,7 +8,9 @@ import {
   operationPathsToPaperItem,
 } from "./vector-offset-service.js";
 
-const COMMIT_GEOMETRY_DEADLINE_MS = 450;
+// Share the geometry budget across leaves and reserve the remaining time for the paint comparison.
+const OUTLINE_GEOMETRY_MS = 450;
+const OUTLINE_BUDGET_MS = 500;
 
 function* strokedLeaves(items, paper) {
   for (const item of items) {
@@ -19,7 +21,7 @@ function* strokedLeaves(items, paper) {
 
 const resolveStrokeCap = (item) => {
   const cap = item?.strokeCap?.toString().toLowerCase();
-  return cap === "round" || cap === "butt" || cap === "square" ? cap : "butt";
+  return cap === "round" || cap === "square" ? cap : "butt";
 };
 
 // Expand a scaling stroke in its own coordinates. The filled result inherits the same transform.
@@ -87,14 +89,14 @@ export function initOutlineStroke({
     }
     if (!captures.length) return;
 
-    const deadlineMs = COMMIT_GEOMETRY_DEADLINE_MS / captures.length;
+    const deadlineMs = OUTLINE_GEOMETRY_MS / captures.length;
     const jobs = captures.map((capture) => ({
       ...capture.template,
       options: { ...capture.template.options, deadlineMs },
     }));
     let results;
     try {
-      results = await service.requestStrokeCommit(jobs);
+      results = await service.requestStrokeCommit(jobs, OUTLINE_BUDGET_MS);
     } catch (error) {
       console.error("[paint-boolean-ops] Outline-to-Shape Worker request failed", error);
       return;
@@ -150,7 +152,7 @@ export function initOutlineStroke({
     if (!sampleButton || !sampleIcon) return;
 
     const slot = document.createElement("div");
-    slot.className = `${sampleGroup.className} sa-pbo-outline-expand-slot`;
+    slot.className = sampleGroup.className;
 
     const button = document.createElement("div");
     button.className = `${sampleButton.className} sa-pbo-outline-expand-btn`;
@@ -166,7 +168,7 @@ export function initOutlineStroke({
 
     button.appendChild(icon);
     slot.appendChild(button);
-    swatchGroups[0].insertAdjacentElement("afterend", slot);
+    sampleGroup.insertAdjacentElement("afterend", slot);
     outlineButton = button;
 
     button.addEventListener("click", (event) => {

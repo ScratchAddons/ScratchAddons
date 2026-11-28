@@ -108,9 +108,7 @@ export const rebuildTree = (tree, resultMap, paper) => {
       const child = rebuildTree(childTree, resultMap, paper);
       if (child) group.addChild(child);
     }
-    if (group.children.length) return group;
-    group.remove();
-    return null;
+    return group.children.length ? group : null;
   }
 
   const entry = resultMap.get(tree.template.key);

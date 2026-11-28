@@ -20,8 +20,7 @@
   max-width: 260px;
   pointer-events: none;
 }
-.sa-pbo-expand-popover [hidden],
-.sa-pbo-expand-popover[hidden] {
+.sa-pbo-expand-popover [hidden] {
   display: none;
 }
 .sa-pbo-expand-popover :is(button, input, select) {

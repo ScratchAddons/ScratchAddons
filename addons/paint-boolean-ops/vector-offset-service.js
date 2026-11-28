@@ -16,9 +16,6 @@ export const cornerOptions = (item) => {
   return { join, miterLimit: Number.isFinite(limit) && limit >= 1 ? limit : 10 };
 };
 
-const PREVIEW_DEADLINE_MS = 50;
-const COMMIT_DEADLINE_MS = 500;
-
 export const indexVectorOffsetResults = (results) => new Map(results.map((entry) => [entry.key, entry]));
 
 /** An empty contour list is a valid collapse. A missing or failed leaf invalidates the whole frame. */
@@ -109,20 +106,11 @@ export class VectorOffsetService {
     const workerFactory = () => new Worker(workerBlobUrl);
     this.paper = paper;
     this.workerBlobUrl = workerBlobUrl;
-    this.previewWorker = new LatestOffsetWorker({
-      workerFactory,
-      defaultDeadlineMs: PREVIEW_DEADLINE_MS,
-      hardTimeoutGraceMs: 50,
-    });
-    this.commitWorker = new LatestOffsetWorker({
-      workerFactory,
-      defaultDeadlineMs: COMMIT_DEADLINE_MS,
-      hardTimeoutGraceMs: 100,
-    });
-    this.disposed = false;
+    this.previewWorker = new LatestOffsetWorker({ workerFactory });
+    this.commitWorker = new LatestOffsetWorker({ workerFactory, hardTimeoutGraceMs: 100 });
   }
 
-  requestPreview(jobs, deadlineMs = PREVIEW_DEADLINE_MS) {
+  requestPreview(jobs, deadlineMs) {
     return this.previewWorker.requestBatch(jobs, { deadlineMs });
   }
 
@@ -131,7 +119,7 @@ export class VectorOffsetService {
   }
 
   // Moving the slider may cancel previews while an outline operation is still running.
-  requestCommit(jobs, deadlineMs = COMMIT_DEADLINE_MS) {
+  requestCommit(jobs, deadlineMs) {
     return this.commitWorker.requestBatch(jobs, { deadlineMs });
   }
 
@@ -141,7 +129,7 @@ export class VectorOffsetService {
 
   /** Closed contours use geometric paint even when Canvas draws a false inner rim.
    * For open strokes, compare with the host renderer at a bounded capture scale. */
-  async requestStrokeCommit(jobs, budgetMs = COMMIT_DEADLINE_MS) {
+  async requestStrokeCommit(jobs, budgetMs) {
     const end = performance.now() + budgetMs;
     const entries = await this.requestCommit(jobs, budgetMs);
     for (const [i, entry] of entries.entries()) {
@@ -181,8 +169,6 @@ export class VectorOffsetService {
   }
 
   dispose() {
-    if (this.disposed) return;
-    this.disposed = true;
     this.previewWorker.dispose();
     this.commitWorker.dispose();
     URL.revokeObjectURL(this.workerBlobUrl);

@@ -476,11 +476,11 @@ export default class TextToPath {
           // Walk the closed contour loop.
           // We pretend the start cell was entered via segs[si][1] (its second
           // edge), so the first exit will naturally be segs[si][0].
-          const [startE0, startE1] = segs[si];
+          const startEdge = segs[si][1];
           const pts = [];
           let r = r0,
             c = c0,
-            entry = startE1;
+            entry = startEdge;
           const MAX = (gw * gh + 4) * 2; // safety upper bound
 
           for (let iter = 0; iter < MAX; iter++) {
@@ -530,7 +530,7 @@ export default class TextToPath {
             // Off-grid → open contour, stop here
             if (r < 0 || r >= gh || c < 0 || c >= gw) break;
             // Back at start with correct entry → loop closed
-            if (r === r0 && c === c0 && entry === startE1) break;
+            if (r === r0 && c === c0 && entry === startEdge) break;
           }
 
           if (pts.length >= 3) contours.push(pts);

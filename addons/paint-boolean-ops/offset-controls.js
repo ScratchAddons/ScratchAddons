@@ -80,21 +80,10 @@ export function createOffsetControls({
   const sizePercent = (value) => scaleFactor(value) * 100;
   const sliderFromScale = (scale) => clamp(scale <= 1 ? scale - 1 : Math.log2(scale), -1, 1);
   const pixelAmount = (value) => value * PIXELS_PER_SLIDER_UNIT;
-  const sliderBounds = (mode) => {
-    if (mode === "pixels") {
-      const limit = PIXEL_SLIDER_LIMIT / PIXELS_PER_SLIDER_UNIT;
-      return { min: activeSession?.sticker ? 0 : -limit, max: limit };
-    }
-    return { min: -1, max: 1 };
-  };
-  const clampToSlider = (value, mode) => {
-    const bounds = sliderBounds(mode);
-    return clamp(value, bounds.min, bounds.max);
-  };
-  const updateSliderBounds = (mode) => {
-    const bounds = sliderBounds(mode);
-    sliderInput.min = String(bounds.min);
-    sliderInput.max = String(bounds.max);
+  const updateSliderBounds = () => {
+    const limit = unitMode === "pixels" ? PIXEL_SLIDER_LIMIT / PIXELS_PER_SLIDER_UNIT : 1;
+    sliderInput.min = String(activeSession.sticker ? 0 : -limit);
+    sliderInput.max = String(limit);
   };
   const readUnit = () => {
     try {
@@ -158,9 +147,8 @@ export function createOffsetControls({
     panel.style.left = `${left}px`;
   };
 
-  const removePreviews = () => {
-    if (!activeSession) return;
-    for (const record of activeSession.records) {
+  const removePreviews = (session) => {
+    for (const record of session.records) {
       record.preview?.remove();
       record.preview = null;
     }
@@ -176,7 +164,7 @@ export function createOffsetControls({
     if (!hasOffset(value)) {
       session.completedFrame = null;
       session.originGuide.visible = false;
-      removePreviews();
+      removePreviews(session);
       for (const record of session.records) {
         record.original.visible = true;
       }
@@ -217,7 +205,7 @@ export function createOffsetControls({
       const resultMap = completeOffsetFrame(jobs, results);
       if (!resultMap) throw Error("paint-incomplete");
       const previews = session.records.map((record) => rebuildTree(record.tree, resultMap, session.paper));
-      removePreviews();
+      removePreviews(session);
       if (session.sticker) session.paper.project.deselectAll();
       for (let index = 0; index < session.records.length; index++) {
         const record = session.records[index];
@@ -309,10 +297,10 @@ export function createOffsetControls({
       cancelAnimationFrame(animationFrame);
       animationFrame = 0;
     }
-    panel.hidden = true;
     panel.remove();
     sliderInput.remove();
     sliderInput = null;
+    removePreviews(session);
 
     const resultMap = shouldCommit ? frame?.resultMap : null;
     const paper = session.paper;
@@ -326,8 +314,6 @@ export function createOffsetControls({
       (session.keepOriginal && ![...resultMap.values()].some((entry) => entry.result.paths.length))
     ) {
       for (const record of session.records) {
-        record.preview?.remove();
-        record.preview = null;
         record.original.visible = true;
       }
       if (current) {
@@ -339,8 +325,6 @@ export function createOffsetControls({
     }
     paper.project.deselectAll();
     for (const record of session.records) {
-      record.preview?.remove();
-      record.preview = null;
       const finalItem = rebuildTree(record.tree, resultMap, paper);
       record.original.selected = false;
       if (finalItem) {
@@ -380,7 +364,7 @@ export function createOffsetControls({
   window.addEventListener("resize", positionPanel);
   const setAmount = (value, force = false) => {
     activeSession.value = value;
-    sliderInput.value = String(clampToSlider(value, unitMode));
+    sliderInput.value = String(value);
     displayAmount(value, force);
     schedulePreview(value);
   };
@@ -418,7 +402,7 @@ export function createOffsetControls({
     const nextValue = convertUnits(activeSession.value, nextMode, activeSession.referenceRadius);
     unitMode = nextMode;
     saveUnit(nextMode);
-    updateSliderBounds(nextMode);
+    updateSliderBounds();
     setAmount(nextValue, true);
   });
 
@@ -450,6 +434,7 @@ export function createOffsetControls({
 
   function open({ editor, paper, service, anchor, anchorRect, selected, keepOriginal, region, firstDeadline }) {
     const sticker = !!region;
+    const initial = sticker ? 4 / PIXELS_PER_SLIDER_UNIT : 0;
     const artwork = captureOffsetArtwork(paper, selected, region, colour.value);
     unitMode = sticker ? "pixels" : readUnit();
 
@@ -474,7 +459,7 @@ export function createOffsetControls({
       anchor,
       paper,
       service,
-      value: 0,
+      value: initial,
       referenceRadius: referenceRadius(selected[0]),
       ...artwork,
     };
@@ -483,13 +468,10 @@ export function createOffsetControls({
     unit.value = unitMode;
     sliderInput = createSlider(activeSession);
     track.append(sliderInput);
-    updateSliderBounds(unitMode);
-    const initial = sticker ? 4 / PIXELS_PER_SLIDER_UNIT : 0;
-    activeSession.value = initial;
+    updateSliderBounds();
     sliderInput.value = String(initial);
     displayAmount(initial);
-    if (!panel.isConnected) document.body.appendChild(panel);
-    panel.hidden = false;
+    document.body.appendChild(panel);
     sliderInput.focus();
     schedulePreview(initial);
     positionPanel();
