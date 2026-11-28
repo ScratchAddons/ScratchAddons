@@ -56,7 +56,7 @@ function isPainted(color) {
 
 // Paper draws the actual browser font, including its stroke, alignment and line
 // spacing. Capture it once in project coordinates and trace that paint in the Worker.
-function captureStickerText(item, hasFill, hasStroke) {
+function captureText(item, hasFill, hasStroke) {
   const mask = item.clone(false);
   mask.matrix = item.globalMatrix;
   mask.opacity = 1;
@@ -77,9 +77,9 @@ function fitsOffsetJob(contours) {
   return contours.length <= 32 && contours.reduce((n, p) => n + p.curves.length, 0) <= 256;
 }
 
-async function traceStickerText(text, service, remaining) {
+export async function traceTextContours(item, { hasFill, hasStroke }, service, remaining) {
   remaining();
-  const { canvas, scale, origin } = captureStickerText(text.item, text.hasFill, text.hasStroke);
+  const { canvas, scale, origin } = captureText(item, hasFill, hasStroke);
   for (const divisor of [1, 2, 3]) {
     let sample = canvas;
     if (divisor > 1) {
@@ -103,8 +103,8 @@ async function traceStickerText(text, service, remaining) {
 
 /** Normalize each fill with its own fill rule, expand strokes, then union their
  * consistently oriented regions. All topology and curve fitting run in the Worker. */
-export async function paintedUnion(paper, roots, service, replacing) {
-  const end = performance.now() + 500;
+export async function paintedUnion(paper, roots, service, replacing, budgetMs = 500) {
+  const end = performance.now() + budgetMs;
   function remaining() {
     const ms = end - performance.now();
     if (ms <= 0) throw Error("budget-exceeded");
@@ -180,11 +180,11 @@ export async function paintedUnion(paper, roots, service, replacing) {
     });
   }
   for (const text of lettering) {
-    const contours = await traceStickerText(text, service, remaining);
+    const contours = await traceTextContours(text.item, text, service, remaining);
     // The alpha trace already orients glyph boundaries and counters. It can
     // feed the slider directly when there is no other artwork to union.
     if (lettering.length === 1 && !fills.length && !strokes.length) {
-      return { path: { contours, fillRule: "nonzero" }, color, hasText: true };
+      return { path: { contours, fillRule: "nonzero" }, color };
     }
     byLeaf.set(text.key, contours);
   }
@@ -206,5 +206,5 @@ export async function paintedUnion(paper, roots, service, replacing) {
     regions = completedPaths(entries, jobs);
     if (regions.some(paths => !paths.length)) throw Error("paint-incomplete");
   } while (regions.length > 1);
-  return { path: { contours: regions[0], fillRule: "nonzero" }, color, hasText: lettering.length > 0 };
+  return { path: { contours: regions[0], fillRule: "nonzero" }, color };
 }

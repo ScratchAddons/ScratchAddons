@@ -227,6 +227,10 @@ export class VectorOffsetService {
     return this.previewWorker.requestBatch(jobs, { deadlineMs });
   }
 
+  cancelPreview() {
+    this.previewWorker.cancel();
+  }
+
   /** Submit committed work through a separate, non-preview Worker instance. */
   requestCommit(jobs, deadlineMs = COMMIT_DEADLINE_MS) {
     return this.commitWorker.requestBatch(jobs, { deadlineMs });

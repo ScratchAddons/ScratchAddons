@@ -1,5 +1,5 @@
 import { createOffsetPanel } from "./offset-panel.js";
-import { closeCapturedPathData, paintedUnion, insertionAnchor } from "./painted-union.js";
+import { closeCapturedPathData, paintedUnion, insertionAnchor, traceTextContours } from "./painted-union.js";
 import { applyStyle, cloneStyle } from "./paper-helpers.js";
 import { dataToPaperItem } from "../../libraries/thirdparty/cs/paper-vector-offset-client.min.js";
 import TextToPath from "./text-to-path.js";
@@ -52,20 +52,15 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
   });
 
   let expandSession = null;
-  let expandRenderToken = 0;
-  let expandRenderQueuedValue = null;
-  let expandRenderInFlight = false;
   let expandRenderFrame = 0;
-  let expandLastRenderedSignature = null;
   let vectorOffsetServicePromise = null;
   const EXPAND_ZERO_EPSILON = 0.0001;
-  const EXPAND_SLOW_RENDER_MS = 40;
   const EXPAND_PIXEL_MAX = 100;
   const EXPAND_PIXEL_SLIDER_MAX = 50;
   const MAX_VECTOR_OFFSET_BATCH_JOBS = 256;
-  const PREVIEW_GEOMETRY_DEADLINE_MS = 45;
-  // A full line of lettering can take several frames to offset in the Worker.
-  const TEXT_STICKER_PREVIEW_DEADLINE_MS = 120;
+  // Leave room under two seconds for the scheduler's hard timeout grace.
+  const PANEL_RENDER_MS = 1800;
+  const STALE_RENDER_GRACE_MS = 90;
   const COMMIT_GEOMETRY_DEADLINE_MS = 450;
   const EXPAND_MODE_STORAGE_KEY = "sa:pbo:expand-mode";
   let expandValueMode = "pixels";
@@ -260,7 +255,7 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
   /**
    * Capture one selected Paper hierarchy as immutable Worker templates. Group
    * policy stays here in the addon; the library receives only numeric leaves.
-   * Shape and text conversion is performed once when the slider opens.
+   * Capture vector shapes now and trace editable text in the Worker on first use.
    */
   const captureVectorOffsetTree = (item, paper, keyState) => {
     if (!item.visible || item.guide || item.clipMask) return { type: "preserve", source: item };
@@ -280,9 +275,17 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
       source = temporarySource;
       detachedParent = item.parent;
     } else if (item instanceof paper.PointText) {
-      temporarySource = TextToPath.convert(item, paper);
-      if (temporarySource) styleConvertedTextPath(temporarySource, item);
-      source = temporarySource;
+      const radius = getExpandReferenceRadius(item);
+      if (!radius || !item.content.trim() || (!item.hasFill() && !item.hasStroke())) return { type: "preserve", source: item };
+      if (keyState.next >= MAX_VECTOR_OFFSET_BATCH_JOBS) {
+        keyState.limitReached = true;
+        return { type: "preserve", source: item };
+      }
+      const leaf = { type: "offset", source: item, radius, template: {
+        key: `offset-leaf-${keyState.next++}`, operation: "offsetCompoundPath", options: { join: "round", fit: "simple" }
+      } };
+      keyState.text.push(leaf);
+      return leaf;
     }
 
     if (!(source instanceof paper.Path || source instanceof paper.CompoundPath)) {
@@ -605,12 +608,8 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
    * Render one latest-value sample in the numeric Worker. The previous preview
    * remains visible until every leaf in the new frame has finished.
    */
-  const renderExpandPreview = async (value) => {
-    const session = expandSession;
-    if (!session) return;
-    const previewSignature = getExpandPreviewSignature(value);
-    const token = ++expandRenderToken;
-    const startTime = performance.now();
+  const renderExpandPreview = async (session, value, signature) => {
+    const current = () => session === expandSession && getExpandPreviewSignature(session.value) === signature;
 
     if (!hasExpandDelta(value)) {
       session.completedFrame = null;
@@ -623,29 +622,35 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
       }
       for (const source of session.sources) source.selected = true;
       syncSelectionDecoration();
-      expandLastRenderedSignature = previewSignature;
       return;
     }
 
-    const previewValue = value;
-    const trees = session.records.map((record) => record.tree);
-    const jobs = createVectorOffsetJobs(trees, previewValue, "preview");
+    const deadline = session.firstDeadline ?? performance.now() + PANEL_RENDER_MS;
+    session.firstDeadline = null;
+    const remaining = () => {
+      const ms = deadline - performance.now();
+      if (ms <= 0) throw Error("budget-exceeded");
+      return ms;
+    };
     try {
-      // The Worker debits one deadline across the batch. Expensive contours can
-      // use the time that simple or already-collapsed siblings do not need.
-      const results = jobs.length ? await session.service.requestPreview(jobs, session.previewDeadlineMs) : [];
-      if (!expandSession || expandSession !== session || token !== expandRenderToken) return;
+      for (const leaf of session.text) {
+        if (!leaf.template.path) {
+          // Ordinary Offset restores the original stroke style on the new glyph boundary.
+          const contours = await traceTextContours(leaf.source, { hasFill: true, hasStroke: false }, session.service, remaining);
+          leaf.template.path = { contours, fillRule: "nonzero" };
+          if (!current()) return;
+        }
+      }
+      const jobs = createVectorOffsetJobs(session.records.map(record => record.tree), value, "preview");
+      session.workerStarted = performance.now();
+      const results = jobs.length ? await session.service.requestPreview(jobs, remaining()) : [];
+      if (!current()) return;
 
       const resultMap = completeOffsetFrame(jobs, results, "preview");
-      if (!resultMap) return;
+      if (!resultMap) throw Error("paint-incomplete");
       const previews = session.records.map((record) =>
         rebuildVectorOffsetTree(record.tree, resultMap, session.paper)
       );
-      if (!expandSession || expandSession !== session || token !== expandRenderToken) {
-        for (const preview of previews) preview?.remove();
-        return;
-      }
-
       removeExpandPreviewItems();
       if (session.sticker) session.paper.project.deselectAll();
       for (let index = 0; index < session.records.length; index++) {
@@ -663,53 +668,60 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
         placeOffset(preview, record.original, session.keepOriginal, value);
       }
 
-      session.completedFrame = { signature: previewSignature, resultMap, value };
+      session.completedFrame = { signature, resultMap, value };
       showOffsetOrigin(session, resultMap);
       syncSelectionDecoration();
-      expandLastRenderedSignature = previewSignature;
-      const elapsed = performance.now() - startTime;
-      if (elapsed >= EXPAND_SLOW_RENDER_MS) {
-        console.warn("[paint-boolean-ops] Slow Worker expand preview render", {
-          value,
-          previewValue,
-          elapsedMs: Math.round(elapsed),
-          jobs: jobs.length,
-        });
-      }
     } catch (error) {
-      if (!expandSession || expandSession !== session || token !== expandRenderToken) return;
-      if (error?.name === "OffsetCancelledError") return;
-      console.error("[paint-boolean-ops] Worker expand preview failed; retaining the previous frame", error);
+      if (current()) reportPaintFailure(error, session.anchorRect);
     }
   };
 
-  const flushExpandPreview = async () => {
-    if (!expandSession || expandRenderInFlight) return;
-    expandRenderInFlight = true;
+  const flushExpandPreview = async (session) => {
+    if (session !== expandSession || session.rendering) return;
     try {
-      while (expandSession && expandRenderQueuedValue !== null) {
-        const nextValue = expandRenderQueuedValue;
-        expandRenderQueuedValue = null;
-        const nextSignature = getExpandPreviewSignature(nextValue);
-        if (expandLastRenderedSignature !== null && nextSignature === expandLastRenderedSignature) {
-          continue;
+      while (session === expandSession && session.queued !== null) {
+        const value = session.queued;
+        session.queued = null;
+        const signature = getExpandPreviewSignature(value);
+        if (session.completedFrame?.signature === signature) continue;
+        session.rendering = signature;
+        expandPopover.setAttribute("aria-busy", "true");
+        await renderExpandPreview(session, value, signature);
+        clearTimeout(session.staleTimer);
+        session.staleTimer = null;
+        session.workerStarted = null;
+        if (session === expandSession && session.finishSignature === signature) {
+          session.finishSignature = null;
+          if (session.completedFrame?.signature === signature) closeExpandPreview(true);
         }
-        await renderExpandPreview(nextValue);
       }
     } finally {
-      expandRenderInFlight = false;
-      if (expandSession && expandRenderQueuedValue !== null) {
-        scheduleExpandPreview(expandRenderQueuedValue);
-      }
+      session.rendering = null;
+      if (expandSession === session) expandPopover.removeAttribute("aria-busy");
     }
   };
 
   const scheduleExpandPreview = (value) => {
-    expandRenderQueuedValue = value;
-    if (expandRenderFrame) return;
+    const session = expandSession;
+    if (!session) return;
+    const signature = getExpandPreviewSignature(value);
+    if (session.finishSignature !== signature) session.finishSignature = null;
+    // The current request will deliver this value. Clear any intermediate input.
+    session.queued = signature === session.rendering ? null : value;
+    if (session.workerStarted != null && signature !== session.rendering && !session.staleTimer) {
+      // Cheap samples can finish without throwing away a warm Worker. A stale
+      // expensive sample must not make the newest value wait another full deadline.
+      session.staleTimer = setTimeout(() => {
+        session.staleTimer = null;
+        if (expandSession === session && session.rendering !== getExpandPreviewSignature(session.value)) {
+          session.service.cancelPreview();
+        }
+      }, Math.max(0, STALE_RENDER_GRACE_MS - (performance.now() - session.workerStarted)));
+    }
+    if (expandRenderFrame || session.rendering) return;
     expandRenderFrame = requestAnimationFrame(() => {
       expandRenderFrame = 0;
-      void flushExpandPreview();
+      void flushExpandPreview(session);
     });
   };
 
@@ -722,9 +734,9 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
 
     expandSession = null;
     session.originGuide.remove();
-    expandRenderToken++;
-    expandRenderQueuedValue = null;
-    expandLastRenderedSignature = null;
+    clearTimeout(session.staleTimer);
+    if (session.workerStarted != null) session.service.cancelPreview();
+    expandPopover.removeAttribute("aria-busy");
     if (expandRenderFrame) {
       cancelAnimationFrame(expandRenderFrame);
       expandRenderFrame = 0;
@@ -771,34 +783,18 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
     deferUpdateButtonStates(committedSelection);
   };
 
-  // Enter or Done immediately after typing can precede the first visible preview.
-  // Keep the session cancellable while resolving that explicitly requested amount.
-  const finishExpandPreview = async () => {
+  // Done waits for this exact displayed amount using the in-flight preview.
+  // Escape, a new amount, or a costume switch can cancel the pending commit.
+  const finishExpandPreview = () => {
     const session = expandSession;
     if (!session) return;
-    const value = session.value;
-    const signature = getExpandPreviewSignature(value);
-    let requestedFrame;
-    if (hasExpandDelta(value) && session.completedFrame?.signature !== signature) {
-      if (session.finishing === signature) return;
-      session.finishing = signature;
-      try {
-        const jobs = createVectorOffsetJobs(session.records.map(record => record.tree), value, "commit");
-        if (jobs.length) {
-          const results = await session.service.requestCommit(jobs, COMMIT_GEOMETRY_DEADLINE_MS);
-          const resultMap = completeOffsetFrame(jobs, results, "commit");
-          if (resultMap) requestedFrame = { value, resultMap };
-        }
-      } catch (error) {
-        console.warn("[paint-boolean-ops] Final offset failed; keeping the displayed shape", error);
-      } finally {
-        if (session.finishing === signature) session.finishing = null;
-      }
-      if (expandSession !== session || signature !== getExpandPreviewSignature(session.value)) return;
+    const signature = getExpandPreviewSignature(session.value);
+    if (!hasExpandDelta(session.value) || session.completedFrame?.signature === signature) {
+      closeExpandPreview(true);
+      return;
     }
-    // The preview may have advanced while the commit job ran. A failed job keeps the latest visible frame.
-    const displayed = session.completedFrame;
-    closeExpandPreview(true, displayed?.signature === signature ? displayed : requestedFrame ?? displayed);
+    session.finishSignature = signature;
+    scheduleExpandPreview(session.value);
   };
   done.addEventListener("click", finishExpandPreview);
 
@@ -1061,15 +1057,16 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
     if (!editor || !selected.length) return;
     const imageId = editor.props.imageId, undo = addon.tab.redux.state.scratchPaint.undo;
     let service, region;
+    const firstDeadline = sticker ? performance.now() + PANEL_RENDER_MS : null;
     try {
       service = await ensureVectorOffsetService(paper);
-      if (sticker) region = await paintedUnion(paper, selected, service, false);
+      if (sticker) region = await paintedUnion(paper, selected, service, false, firstDeadline - performance.now());
     } catch (error) {
       if (selectionIsCurrent(editor, imageId, paper, selected, undo, token)) reportPaintFailure(error, anchorRect);
       return;
     }
     if (!selectionIsCurrent(editor, imageId, paper, selected, undo, token)) return;
-    const keyState = { next: 0, limitReached: false };
+    const keyState = { next: 0, limitReached: false, text: [] };
     const base = sticker ? insertionAnchor(selected) : null;
     const backing = sticker && { type: "offset", backing: true, fillColor: colour.value, source: base, template: {
       key: "sticker", operation: "offsetCompoundPath", path: region.path, options: { join: "round", fit: "simple" },
@@ -1082,7 +1079,9 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
       anchorRect,
       sticker,
       sources: selected,
-      previewDeadlineMs: region?.hasText ? TEXT_STICKER_PREVIEW_DEADLINE_MS : PREVIEW_GEOMETRY_DEADLINE_MS,
+      firstDeadline,
+      text: keyState.text,
+      queued: null,
       keepOnOffset: keepOriginal,
       keepOriginal: sticker || keepOriginal,
       completedFrame: null,
@@ -1126,7 +1125,7 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
     expandPopover.hidden = false;
     expandSlider.focus();
     positionExpandPopover();
-    await renderExpandPreview(initial);
+    scheduleExpandPreview(initial);
     positionExpandPopover();
   };
 
