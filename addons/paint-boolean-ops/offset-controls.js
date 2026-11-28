@@ -218,9 +218,12 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
     }
     return hasExpandableStroke(item);
   };
-  const resolveStrokeJoin = (item) => {
+  // Offset uses the stored corner style even if the outline itself is invisible.
+  const cornerOptions = (item) => {
     const join = item?.strokeJoin?.toString().toLowerCase();
-    return join === "miter" || join === "bevel" || join === "round" ? join : "round";
+    if (join !== "miter") return { join: join === "bevel" ? "bevel" : "round" };
+    const limit = Number(item.miterLimit);
+    return { join, miterLimit: Number.isFinite(limit) && limit >= 1 ? limit : 10 };
   };
   const resolveStrokeCap = (item) => {
     const cap = item?.strokeCap?.toString().toLowerCase();
@@ -282,7 +285,7 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
         return { type: "preserve", source: item };
       }
       const leaf = { type: "offset", source: item, radius, template: {
-        key: `offset-leaf-${keyState.next++}`, operation: "offsetCompoundPath", options: { join: "round", fit: "simple" }
+        key: `offset-leaf-${keyState.next++}`, operation: "offsetCompoundPath", options: { ...cornerOptions(item), fit: "simple" }
       } };
       keyState.text.push(leaf);
       return leaf;
@@ -311,7 +314,7 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
         "offset",
         0,
         {
-          join: "round",
+          ...cornerOptions(item),
           fit: "simple",
         },
         { detachedParent }
@@ -449,7 +452,6 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
     const sourcePath = buildStrokeSourcePath(item, paper);
     if (!sourcePath) return null;
     const isDetachedClone = item instanceof paper.Path || item instanceof paper.CompoundPath || item instanceof paper.Shape;
-    const miterLimit = Number(item.miterLimit);
 
     try {
       const template = createPaperGeometryJob(
@@ -459,9 +461,8 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
         "stroke",
         Number(item.strokeWidth),
         {
-          join: resolveStrokeJoin(item),
+          ...cornerOptions(item),
           cap: resolveStrokeCap(item),
-          miterLimit: Number.isFinite(miterLimit) && miterLimit >= 1 ? miterLimit : 10,
           tolerance: 0.1,
           fit: "simple",
         },
