@@ -1,5 +1,3 @@
-import TextToPath from "./text-to-path.js";
-
 // ── Degenerate detection ───────────────────────────────────────────────
 // Checks whether a path is effectively empty — a zero-area sliver or a
 // single-point artefact left over from a boolean op.
@@ -9,10 +7,10 @@ const isDegenerate = (r) => {
     // CompoundPath: degenerate if every child is degenerate.
     return r.children.length === 0 || r.children.every(isDegenerate);
   }
-  // Path: must have ≥ 3 segments and meaningful area.
-  if (!r.segments || r.segments.length < 3) return true;
-  if (Math.abs(r.area) < 1) return true;
-  return false;
+  // A single cubic can enclose paint. Test area against floating-point
+  // precision at this contour's scale; counting anchors also rejects lenses.
+  const bounds = r.bounds;
+  return !r.segments?.length || Math.abs(r.area) <= Number.EPSILON * bounds.width * bounds.height * 16;
 };
 
 // Removes any empty sub-paths from a boolean op result, then returns the
@@ -80,127 +78,28 @@ export const preprocessPaths = (items, paper) => {
 // ── Selection helpers ──────────────────────────────────────────────────
 // Returns the selected closed paths and compound paths on the painting layer,
 // sorted back-to-front. Includes Scratch's pseudo-open circles.
-export const getPaintingSelected = (paper) =>
-  paper.project.selectedItems
-    .filter(
-      (item) =>
-        item.layer?.data?.isPaintingLayer &&
-        // Exclude child paths of a CompoundPath — when a CompoundPath is
-        // selected, paper.js also puts all its child Paths into selectedItems.
-        // Including them causes unite to operate on sub-paths individually,
-        // destroying holes and ultimately erasing the shape entirely.
-        !(item instanceof paper.Path && item.parent instanceof paper.CompoundPath) &&
-        ((item instanceof paper.Path &&
-          (item.closed ||
-            (item.segments.length >= 2 &&
-              item.segments[0].point.getDistance(item.segments[item.segments.length - 1].point) < 0.01))) ||
-          item instanceof paper.CompoundPath)
-    )
-    // Indices only order siblings. Paper's comparison includes their parent
-    // groups, so the backmost shape supplies the style even across groups.
-    .sort((a, b) => (a.isBelow(b) ? -1 : a.isAbove(b) ? 1 : 0));
+export function getPaintingSelected(paper) {
+  return paper.project.selectedItems.filter(item =>
+    item.layer?.data?.isPaintingLayer && !(item.parent instanceof paper.CompoundPath) &&
+    (item instanceof paper.Shape || item instanceof paper.PointText || item instanceof paper.CompoundPath ||
+      (item instanceof paper.Path && (item.closed || (item.segments.length >= 2 &&
+        item.firstSegment.point.getDistance(item.lastSegment.point) < 0.01))))
+  ).sort((a, b) => a.isBelow(b) ? -1 : a.isAbove(b) ? 1 : 0);
+}
 
-// Returns the top-level selected items on the painting layer, back-to-front.
-// Groups are treated as one unit; child paths inside a Group are excluded.
-export const getTopLevelSelected = (paper) =>
-  paper.project.selectedItems
-    .filter(
-      (item) =>
-        item.layer?.data?.isPaintingLayer &&
-        (item instanceof paper.Path || item instanceof paper.CompoundPath || item instanceof paper.Group) &&
-        item.parent instanceof paper.Layer
-    )
-    .sort((a, b) => a.index - b.index);
+// Operate on selected roots. A compound's paths and a selected group's
+// children already belong to the selected root.
+export function getTopLevelSelected(paper) {
+  const selected = new Set(paper.project.selectedItems);
+  return [...selected].filter(item => {
+    if (!item.layer?.data?.isPaintingLayer || item.parent instanceof paper.CompoundPath) return false;
+    for (let p = item.parent; p; p = p.parent) if (selected.has(p)) return false;
+    return item instanceof paper.Path || item instanceof paper.CompoundPath || item instanceof paper.Group ||
+      item instanceof paper.Shape || item instanceof paper.PointText;
+  }).sort((a, b) => a.isBelow(b) ? -1 : a.isAbove(b) ? 1 : 0);
+}
 
-// Collects every leaf Path or CompoundPath from an item, descending into
-// Groups. The leaves are the actual shapes boolean ops act on.
-export const getLeafPaths = (item, paper) => {
-  if (item instanceof paper.Group) return item.children.flatMap((c) => getLeafPaths(c, paper));
-  return [item];
-};
-
-// ── Group-aware boolean helpers ────────────────────────────────────────
-// Subtracts a set of cutter shapes from every leaf in item, preserving any
-// Group nesting. Returns the rebuilt item, or null if fully cut away.
-export const subtractCuttersFrom = (item, cutterLeaves, paper) => {
-  if (item instanceof paper.Group) {
-    const rebuilt = item.children
-      .slice()
-      .map((c) => subtractCuttersFrom(c, cutterLeaves, paper))
-      .filter(Boolean);
-    return rebuilt.length > 0 ? new paper.Group(rebuilt) : null;
-  }
-  // Leaf: clone, subtract each cutter in sequence (A-(B∪C) = (A-B)-C).
-  const style = cloneStyle(item);
-  let current = item.clone();
-  for (const cutter of cutterLeaves) {
-    const prev = current;
-    current = prev.subtract(cutter);
-    if (current !== prev) prev.remove();
-  }
-  const cleaned = cleanResult(current);
-  if (cleaned) applyStyle(cleaned, style);
-  else current.remove();
-  return cleaned;
-};
-
-// Flattens an item (including nested Groups) into a single united shape.
-// Used to treat a Group as one indivisible clip region. Caller must .remove()
-// the returned item when done.
-export const itemToRegion = (item, paper) => {
-  const leaves = getLeafPaths(item, paper);
-  let region = leaves[0].clone();
-  for (let i = 1; i < leaves.length; i++) {
-    const prev = region;
-    region = prev.unite(leaves[i]);
-    if (region !== prev) prev.remove();
-  }
-  return region;
-};
-
-// Intersects every leaf in item with each clip region in sequence, preserving
-// Group nesting. Returns the rebuilt item, or null if no overlap remains.
-export const intersectRegionsFrom = (item, clipRegions, paper) => {
-  if (item instanceof paper.Group) {
-    const rebuilt = item.children
-      .slice()
-      .map((c) => intersectRegionsFrom(c, clipRegions, paper))
-      .filter(Boolean);
-    return rebuilt.length > 0 ? new paper.Group(rebuilt) : null;
-  }
-  const style = cloneStyle(item);
-  let current = item.clone();
-  for (const clip of clipRegions) {
-    const prev = current;
-    current = prev.intersect(clip);
-    if (current !== prev) prev.remove();
-  }
-  const cleaned = cleanResult(current);
-  if (cleaned) applyStyle(cleaned, style);
-  else current.remove();
-  return cleaned;
-};
-
-// ── Text conversion ────────────────────────────────────────────────────
-// Converts any selected text items to path outlines so boolean ops can act
-// on them. Returns the number of items converted.
-export const convertTextItems = (paper) => {
-  const textItems = paper.project.selectedItems.filter(
-    (item) => item instanceof paper.PointText && item.layer?.data?.isPaintingLayer
-  );
-  let count = 0;
-  for (const textItem of textItems) {
-    const style = cloneStyle(textItem);
-    const path = TextToPath.convert(textItem, paper);
-    if (!path) continue;
-    applyStyle(path, style);
-    const idx = textItem.index;
-    const layer = textItem.layer;
-    textItem.selected = false;
-    textItem.remove();
-    layer.insertChild(idx, path);
-    path.selected = true;
-    count++;
-  }
-  return count;
-};
+export function getLeafPaths(item, paper) {
+  if (item.clipMask || item.clipped) throw Error("unsupported-paint");
+  return item instanceof paper.Group ? item.children.flatMap(c => getLeafPaths(c, paper)) : [item];
+}

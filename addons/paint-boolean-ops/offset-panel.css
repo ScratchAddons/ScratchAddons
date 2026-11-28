@@ -11,6 +11,7 @@
   box-shadow: 0 3px 12px rgba(0, 0, 0, 0.17);
   font: 0.875rem/1.35 "Helvetica Neue", Helvetica, Arial, sans-serif;
 }
+.sa-pbo-paint-notice { pointer-events: none; }
 .sa-pbo-expand-popover [hidden], .sa-pbo-expand-popover[hidden] { display: none; }
 .sa-pbo-expand-popover :is(button, input, select) { font: inherit; color: inherit; }
 .sa-pbo-effects, .sa-pbo-amount {

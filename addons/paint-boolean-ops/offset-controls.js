@@ -974,7 +974,7 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
   notice.setAttribute("role", "status");
   let noticeTimer;
   function reportPaintFailure(error, rect) {
-    console.warn("[paint-boolean-ops] Painted union", error);
+    console.warn("[paint-boolean-ops] Shape operation", error);
     notice.textContent = msg(error.message === "unsupported-paint" ? "paint-unsupported" : "paint-incomplete");
     notice.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - 300)) + "px";
     notice.style.top = rect.bottom + 8 + "px";
@@ -992,6 +992,32 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
     const current = getExpandTargets(paper);
     return current.length === selected.length && selected.every((item, i) => current[i] === item && item.isInserted());
   }
+
+  // A painted cutter may finish after a costume switch, Undo, or a new gesture.
+  const preparePaintedCutter = async (paper, cutters) => {
+    const token = ++opening;
+    const selected = getExpandTargets(paper);
+    const editor = getPaintEditorStateNode();
+    if (!editor) return null;
+    const imageId = editor.props.imageId, undo = addon.tab.redux.state.scratchPaint.undo;
+    const current = () => selectionIsCurrent(editor, imageId, paper, selected, undo, token);
+    try {
+      // The Worker sees these leaves individually. Their containing groups
+      // must not hide, mask or blend paint that it would otherwise capture.
+      for (const cutter of cutters) {
+        for (let p = cutter.parent; p && !(p instanceof paper.Layer); p = p.parent) {
+          if (!p.visible || !p.opacity || p.clipped || p.blendMode !== "normal") throw Error("unsupported-paint");
+        }
+      }
+      const service = await ensureVectorOffsetService(paper);
+      const region = await paintedUnion(paper, cutters, service, true);
+      if (!current()) return null;
+      return operationResultToPaperItem(paper, { status: "complete", paths: region.path.contours }, null);
+    } catch (error) {
+      if (current()) throw error;
+      return null;
+    }
+  };
 
   const performPaintedUnite = async (anchor) => {
     const rect = anchor.getBoundingClientRect();
@@ -1146,5 +1172,5 @@ export function createOffsetControls({ addon, msg, deferUpdateButtonStates }) {
     disposeVectorOffsetService();
   });
   outlineDropdownLoop();
-  return { performOffset, performPaintedUnite, getExpandTargets, setOutlineExpandButtonEnabled, hasExpandableStrokeInItem };
+  return { performOffset, performPaintedUnite, preparePaintedCutter, reportPaintFailure, getExpandTargets, setOutlineExpandButtonEnabled, hasExpandableStrokeInItem };
 }

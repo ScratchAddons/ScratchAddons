@@ -366,15 +366,15 @@ export default class TextToPath {
           let arc;
           if (maxDev < SIMPLIFY_TOL_PX) {
             // Straight arm — no interior nodes needed.
-            arc = new paper.Path([new paper.Point(ax, ay), new paper.Point(bx, by)]);
+            arc = new paper.Path({ segments: [[ax, ay], [bx, by]], insert: false });
           } else {
-            arc = new paper.Path(arcPts.map(([px, py]) => new paper.Point(px, py)));
+            arc = new paper.Path({ segments: arcPts.map(([px, py]) => new paper.Point(px, py)), insert: false });
             if (arcPts.length >= 3) arc.simplify(SIMPLIFY_TOL_PX);
           }
           return arc;
         });
 
-        path = new paper.Path();
+        path = new paper.Path({ insert: false });
         for (let ci = 0; ci < nc3; ci++) {
           const arcSegs = arcPaths[ci].segments;
           const last = arcSegs.length - 1;
@@ -397,14 +397,14 @@ export default class TextToPath {
         path.transform(new paper.Matrix(1 / sx, 0, 0, 1 / sy, ox, oy));
       } else if (canSimplify) {
         // No corners (e.g. 'O') — simplify the whole closed path at once.
-        path = new paper.Path(denoised.map(([px, py]) => new paper.Point(px, py)));
+        path = new paper.Path({ segments: denoised.map(([px, py]) => new paper.Point(px, py)), insert: false });
         path.closed = true;
         path.simplify(SIMPLIFY_TOL_PX);
         path.transform(new paper.Matrix(1 / sx, 0, 0, 1 / sy, ox, oy));
       } else {
         const simp = this.#rdp(denoised, this.#EPS);
         if (simp.length < 3) continue;
-        path = new paper.Path(simp.map(([px, py]) => new paper.Point(ox + px / sx, oy + py / sy)));
+        path = new paper.Path({ segments: simp.map(([px, py]) => new paper.Point(ox + px / sx, oy + py / sy)), insert: false });
         path.closed = true;
       }
 
@@ -416,7 +416,7 @@ export default class TextToPath {
 
     if (!paths.length) return null;
     if (paths.length === 1) return paths[0];
-    return new paper.CompoundPath({ children: paths });
+    return new paper.CompoundPath({ children: paths, insert: false });
   }
 
   /**

@@ -1,19 +1,8 @@
 import { createOffsetControls } from "./offset-controls.js";
-﻿import { applyHotfixes } from "./hotfixes.js";
+import { applyHotfixes } from "./hotfixes.js";
 import { createPaintToolbarController } from "./toolbar-controller.js";
-import {
-  applyStyle,
-  cleanResult,
-  cloneStyle,
-  convertTextItems,
-  getLeafPaths,
-  getPaintingSelected,
-  getTopLevelSelected,
-  intersectRegionsFrom,
-  itemToRegion,
-  preprocessPaths,
-  subtractCuttersFrom,
-} from "./paper-helpers.js";
+import { cleanResult, getLeafPaths, getPaintingSelected, getTopLevelSelected } from "./paper-helpers.js";
+import { clipItem, divideItems, moveFromProject, operationBudget, pathInSpace, replaceItems, unionRegions } from "./boolean-operations.js";
 
 export default async function ({ addon, msg }) {
   // Redux must be initialized before waitForElement can use reduxCondition.
@@ -70,7 +59,7 @@ export default async function ({ addon, msg }) {
 
   // ── Click handler ─────────────────────────────────────────────────────
   // Routes clicks on any [data-sa-op] element to the correct operation.
-  const handleClick = (e) => {
+  const handleClick = async (e) => {
     if (addon.self.disabled) return;
     const btn = e.target.closest("[data-sa-op]");
     if (!btn) return;
@@ -80,13 +69,23 @@ export default async function ({ addon, msg }) {
       return;
     }
     if (modDisabledClass && btn.classList.contains(modDisabledClass)) return;
-    if (op === "combine") performCombine();
-    else if (op === "release") performRelease();
-    else if (op === "offset") void offsetControls.performOffset(btn, e.altKey);
-    else if (op === "intersect" && e.altKey) performDivide();
-    else if (op === "subtract" && e.shiftKey) performBooleanOp("subtract", e.altKey);
-    else if (op === "subtract") performPunchThrough(e.altKey);
-    else performBooleanOp(op, e.altKey);
+    const rect = btn.getBoundingClientRect();
+    try {
+      if (op === "offset") return await offsetControls.performOffset(btn, e.altKey);
+      const paper = await addon.tab.traps.getPaper();
+      let changed;
+      if (op === "combine") changed = performCombine(paper);
+      else if (op === "release") changed = performRelease(paper);
+      else if (op === "unite") changed = performUnite(paper, e.altKey);
+      else if (op === "intersect" && e.altKey) changed = performDivide(paper);
+      else changed = await performCut(paper, op, e.shiftKey, e.altKey, e.ctrlKey || e.metaKey);
+      if (changed) {
+        triggerUpdateImage();
+        deferUpdateButtonStates();
+      }
+    } catch (error) {
+      offsetControls.reportPaintFailure(error, rect);
+    }
   };
   shapingSection.addEventListener("click", handleClick);
 
@@ -113,7 +112,9 @@ export default async function ({ addon, msg }) {
   const moreUniteBtn = makeMoreItem("unite.svg", msg("unite"), "unite");
   moreUniteBtn.title = msg("unite-desc");
   const moreSubtractBtn = makeMoreItem("subtract.svg", msg("subtract"), "subtract");
+  moreSubtractBtn.title = msg("subtract-alt");
   const moreIntersectBtn = makeMoreItem("intersect.svg", msg("intersect"), "intersect");
+  moreIntersectBtn.title = msg("intersect-alt");
   const moreCompoundBtn = makeMoreItem("combine.svg", msg("combine"), "combine");
   const moreOffsetBtn = makeMoreItem("offset.svg", msg("offset"), "offset");
   moreOffsetBtn.title = msg("offset-desc");
@@ -129,9 +130,11 @@ export default async function ({ addon, msg }) {
   const deferUpdateButtonStates = () => afterReduxRoundTrip(updateButtonStates);
 
   let paintModifier = false;
+  let divideModifier = false;
   const updateModifier = (event) => {
     const next = !!(event.ctrlKey || event.metaKey);
-    if (next === paintModifier) return;
+    if (next === paintModifier && !!event.altKey === divideModifier) return;
+    divideModifier = !!event.altKey;
     paintModifier = next;
     deferUpdateButtonStates();
   };
@@ -153,25 +156,20 @@ export default async function ({ addon, msg }) {
       }
     }
     const paper = await addon.tab.traps.getPaper();
-    const sel = paper.project.selectedItems.filter(
-      (item) =>
-        (item instanceof paper.Path || item instanceof paper.CompoundPath || item instanceof paper.Group) &&
-        item.parent instanceof paper.Layer
-    );
-    const textCount = paper.project.selectedItems.filter(
-      (item) => item instanceof paper.PointText && item.parent instanceof paper.Layer
-    ).length;
+    const sel = getTopLevelSelected(paper);
+    const textCount = sel.filter(item => item instanceof paper.PointText).length;
     const offsetTargets = offsetControls.getExpandTargets(paper);
     const canOutlineStroke = offsetTargets.some((item) => offsetControls.hasExpandableStrokeInItem(item, paper));
     offsetControls.setOutlineExpandButtonEnabled(canOutlineStroke);
     const hasMultiple = sel.length >= 2;
     const hasCompound = sel.some((item) => item instanceof paper.CompoundPath);
     const hasPaths = sel.some((item) => item instanceof paper.Path);
-    const totalCount = sel.length + textCount;
+    const totalCount = sel.length;
     const effectiveLeafCount = getPaintingSelected(paper).length;
     const enabled = (op) => {
       if (op === "unite" && paintModifier) return offsetTargets.length > 0;
       if (op === "unite") return textCount >= 1 || effectiveLeafCount >= 2;
+      if (op === "intersect" && divideModifier) return effectiveLeafCount >= 2;
       if (op === "offset") return offsetTargets.length > 0;
       if (op === "combine" || op === "release") return totalCount >= 2 || hasCompound;
       return totalCount >= 2;
@@ -209,306 +207,98 @@ export default async function ({ addon, msg }) {
     if (modDisabledClass) compoundBtn.classList.toggle(modDisabledClass, !(totalCount >= 2 || hasCompound));
   };
 
-  // Runs a flat unite, subtract, or intersect on the current paper.js selection.
-  // keepTop=true clones the front shape and keeps it in place after the op.
-  const performBooleanOp = async (opName, keepTop = false) => {
-    const paper = await addon.tab.traps.getPaper();
-
-    if (opName === "subtract" || opName === "intersect") {
-      // Auto-expand any selected text items to paths before operating.
-      convertTextItems(paper);
-      // Group-aware subtract/intersect: the backmost top-level item is the
-      // target; everything above it defines the operating region.
-      const topLevel = getTopLevelSelected(paper);
-      if (topLevel.length < 2) return;
-      const bottom = topLevel[0];
-      const uppers = topLevel.slice(1);
-      const bottomLeaves = getLeafPaths(bottom, paper);
-      const upperLeaves = uppers.flatMap((u) => getLeafPaths(u, paper));
-      preprocessPaths([...bottomLeaves, ...upperLeaves], paper);
-
-      // If keepTop, clone ALL uppers before they get removed — they'll be
-      // kept in place and selected after the operation.
-      const upperCopies =
-        keepTop && opName === "subtract"
-          ? uppers.map((u) => {
-              const c = u.clone();
-              c.selected = false;
-              return c;
-            })
-          : null;
-      // For intersect keepTop, only retain the topmost upper (the clip shape).
-      const topItem = uppers[uppers.length - 1];
-      const topCopy = keepTop && opName === "intersect" ? topItem.clone() : null;
-      if (topCopy) topCopy.selected = false;
-
-      let rebuilt;
-      if (opName === "subtract") {
-        rebuilt = subtractCuttersFrom(bottom, upperLeaves, paper);
+  const performCut = async (paper, op, shift, keep, includeOutlines) => {
+    const roots = getTopLevelSelected(paper);
+    if (roots.length < 2) return false;
+    const prepare = operationBudget(roots);
+    const punch = op === "subtract" && !shift;
+    const targets = punch ? roots.slice(0, -1) : roots.slice(0, 1);
+    const cutters = punch ? roots.slice(-1) : roots.slice(1);
+    const regions = [];
+    const painted = [];
+    for (const cutter of cutters) {
+      const leaves = getLeafPaths(cutter, paper);
+      if (op === "intersect") {
+        // One group is a single clip mask; each additional selected root clips again.
+        regions.push(unionRegions(leaves.map(leaf => pathInSpace(leaf, paper)), prepare));
       } else {
-        // Each upper top-level item is unioned into one region before clipping,
-        // so a group acts as a single indivisible cookie-cutter.
-        const clipRegions = uppers.map((u) => itemToRegion(u, paper));
-        rebuilt = intersectRegionsFrom(bottom, clipRegions, paper);
-        for (const r of clipRegions) r.remove();
-      }
-
-      const bottomIdx = bottom.index;
-      const layer = bottom.layer;
-      bottom.selected = false;
-      bottom.remove();
-      for (const upper of uppers) {
-        upper.selected = false;
-        upper.remove();
-      }
-      if (rebuilt) {
-        layer.insertChild(bottomIdx, rebuilt);
-        // Only select the rebuilt bottom when not keeping uppers.
-        if (!upperCopies) rebuilt.selected = true;
-      }
-      // Subtract+Alt: restore all upper copies, select them only.
-      // No bringToFront() needed — each clone was inserted right after its
-      // original by clone(), so removing the original leaves the clone at the
-      // correct z-index automatically.
-      if (upperCopies) {
-        for (const c of upperCopies) c.selected = true;
-      }
-      // Intersect+Alt: restore just the topmost clip shape and select it.
-      if (topCopy) topCopy.selected = true;
-      triggerUpdateImage();
-      deferUpdateButtonStates();
-      return;
-    }
-
-    // unite: optionally convert any selected text items to path outlines first.
-    let convertedText = 0;
-    if (opName === "unite") convertedText = convertTextItems(paper);
-    // flat selection, chain back→front into one result.
-    const selected = getPaintingSelected(paper);
-    if (selected.length < 2) {
-      // Single converted text item: no unite needed, just save.
-      if (convertedText > 0 && selected.length === 1) {
-        triggerUpdateImage();
-        deferUpdateButtonStates();
-      }
-      return;
-    }
-    preprocessPaths(selected, paper);
-
-    // When keepTop is set, clone the frontmost shape before anything is removed.
-    const topClone = keepTop ? selected[selected.length - 1].clone() : null;
-    if (topClone) topClone.selected = false;
-
-    const bottomStyle = cloneStyle(selected[0]);
-    let result = selected[0];
-    const toRemove = [];
-    for (let i = 1; i < selected.length; i++) {
-      const prev = result;
-      result = prev[opName](selected[i]);
-      toRemove.push(prev, selected[i]);
-    }
-    for (const item of toRemove) {
-      if (item !== result) item.remove();
-    }
-    const cleaned = cleanResult(result);
-    if (cleaned) {
-      applyStyle(cleaned, bottomStyle);
-      cleaned.selected = true;
-    }
-    // No bringToFront() — clone lands at the correct z-index once its original is removed.
-    triggerUpdateImage();
-    deferUpdateButtonStates();
-  };
-
-  // ── Punch Through (Shift+Subtract) ──────────────────────────────────────
-  // The topmost selected item cuts through every other selected item.
-  // Targets are processed front→back so index insertions don't shift unprocessed items.
-  const performPunchThrough = async (keepTop = false) => {
-    const paper = await addon.tab.traps.getPaper();
-    convertTextItems(paper);
-    const topLevel = getTopLevelSelected(paper);
-    if (topLevel.length < 2) return;
-
-    const topItem = topLevel[topLevel.length - 1];
-    const targets = topLevel.slice(0, -1);
-    const cutterLeaves = getLeafPaths(topItem, paper);
-    preprocessPaths([...targets.flatMap((t) => getLeafPaths(t, paper)), ...cutterLeaves], paper);
-
-    // Process front→back so high-index insertions don't disturb lower targets.
-    const allResults = [];
-    for (const target of [...targets].reverse()) {
-      const targetLayerIdx = target.index;
-      const layer = target.layer;
-      // subtractCuttersFrom preserves arbitrary nesting depth.
-      const rebuilt = subtractCuttersFrom(target, cutterLeaves, paper);
-      target.selected = false;
-      target.remove();
-      if (rebuilt) {
-        layer.insertChild(targetLayerIdx, rebuilt);
-        allResults.push(rebuilt);
-      }
-    }
-
-    const topCopy = keepTop ? topItem.clone() : null;
-    if (topCopy) topCopy.selected = false;
-
-    topItem.selected = false;
-    topItem.remove();
-    for (const r of allResults) r.selected = true;
-    // Restore the cutter and select it too. No bringToFront() needed — the
-    // clone was inserted after topItem by clone(), so topItem.remove() leaves
-    // it at the correct z-index.
-    if (topCopy) topCopy.selected = true;
-    triggerUpdateImage();
-    deferUpdateButtonStates();
-  };
-
-  // ── Divide (Alt+Intersect) ────────────────────────────────────────────────
-  // Splits all selected shapes into every distinct non-overlapping region,
-  // like Illustrator's Divide Pathfinder. Each overlap fragment takes the
-  // colour of the frontmost shape covering it.
-  const performDivide = async () => {
-    const paper = await addon.tab.traps.getPaper();
-    convertTextItems(paper);
-    const selected = getPaintingSelected(paper);
-    if (selected.length < 2) return;
-    preprocessPaths(selected, paper);
-
-    // Seed with backmost shape.
-    let regions = [selected[0].clone()];
-    let styles = [cloneStyle(selected[0])];
-
-    for (let i = 1; i < selected.length; i++) {
-      const shape = selected[i];
-      const shapeStyle = cloneStyle(shape);
-      const nextRegions = [];
-      const nextStyles = [];
-
-      // exclusive = part of shape not yet covered by any existing region.
-      let exclusive = shape.clone();
-
-      for (let j = 0; j < regions.length; j++) {
-        const region = regions[j];
-        const regionStyle = styles[j];
-
-        const overlap = region.intersect(shape);
-        const remainder = region.subtract(shape);
-
-        // Trim exclusive by this region.
-        const prevExclusive = exclusive;
-        exclusive = exclusive.subtract(region);
-        prevExclusive.remove();
-
-        region.remove(); // split into overlap + remainder — original no longer needed.
-
-        const cleanOverlap = cleanResult(overlap);
-        if (cleanOverlap) {
-          nextRegions.push(cleanOverlap);
-          nextStyles.push(shapeStyle);
-        } // front colour wins
-
-        const cleanRemainder = cleanResult(remainder);
-        if (cleanRemainder) {
-          nextRegions.push(cleanRemainder);
-          nextStyles.push(regionStyle);
+        for (const leaf of leaves) {
+          if (leaf.hasStroke() && (includeOutlines || !leaf.hasFill())) painted.push(leaf);
+          else regions.push(pathInSpace(leaf, paper));
         }
       }
-
-      // The part of the incoming shape not covered by any prior region.
-      const cleanExclusive = cleanResult(exclusive);
-      if (cleanExclusive) {
-        nextRegions.push(cleanExclusive);
-        nextStyles.push(shapeStyle);
-      }
-
-      regions = nextRegions;
-      styles = nextStyles;
     }
-
-    // Remove originals.
-    for (const item of selected) {
-      item.selected = false;
-      item.remove();
+    if (painted.length) {
+      const region = await offsetControls.preparePaintedCutter(paper, painted);
+      if (!region) return false;
+      regions.push(region);
     }
-
-    // Apply styles and select all result fragments.
-    for (let k = 0; k < regions.length; k++) {
-      applyStyle(regions[k], styles[k]);
-      regions[k].selected = true;
+    if (!regions.length) return false;
+    const check = operationBudget([...targets, ...regions]);
+    const outputs = new Map();
+    for (const target of targets) {
+      const result = clipItem(target, regions, op, paper, check);
+      outputs.set(target, result ? [result] : []);
     }
-
-    triggerUpdateImage();
-    deferUpdateButtonStates();
+    for (const cutter of cutters) if (!keep) outputs.set(cutter, []);
+    replaceItems(outputs, keep ? cutters : [], punch || !keep);
+    return true;
   };
 
-  // ── Combine ───────────────────────────────────────────────────────────────
-  // Merges all selected paths into one CompoundPath using the even-odd fill
-  // rule, so overlapping areas become transparent holes.
-  const performCombine = async () => {
-    const paper = await addon.tab.traps.getPaper();
-    convertTextItems(paper);
-    const selectedRoots = getTopLevelSelected(paper);
-    const selected = selectedRoots
-      .flatMap((item) => getLeafPaths(item, paper))
-      .filter((item) => item instanceof paper.Path || item instanceof paper.CompoundPath);
-    if (selected.length < 2) return;
-
-    // Style from the backmost (bottom) shape.
-    const bottomStyle = cloneStyle(selected[0]);
-
-    // Collect all leaf Path nodes, flattening Groups and CompoundPaths.
-    const leafPaths = [];
-    for (const item of selected) {
-      // A selected Group also selects its descendants. Bake each descendant's
-      // full ancestor transform before moving it into the top-level CompoundPath.
-      const matrix = item.globalMatrix.clone();
-      const clone = item.clone();
-      clone.remove();
-      clone.matrix = matrix;
-      clone.applyMatrix = true;
-      if (item instanceof paper.CompoundPath) {
-        leafPaths.push(...clone.removeChildren());
-        clone.remove();
-      } else {
-        leafPaths.push(clone);
-      }
+  const performUnite = (paper, keep) => {
+    const items = getPaintingSelected(paper);
+    if (!items.length || (items.length === 1 && !(items[0] instanceof paper.PointText))) return false;
+    const bottom = items[0];
+    const check = operationBudget(items);
+    const result = cleanResult(unionRegions(items.map(item => pathInSpace(item, paper)), check));
+    const outputs = new Map(items.map(item => [item, []]));
+    if (keep && items.length > 1) outputs.delete(items.at(-1));
+    if (result) {
+      result.copyAttributes(bottom, true);
+      outputs.set(bottom, [moveFromProject(result, bottom.parent)]);
     }
-
-    for (const item of selectedRoots) {
-      item.selected = false; // must deselect BEFORE remove so paper clears it from selectedItems
-      item.remove();
-    }
-
-    const cp = new paper.CompoundPath({ children: leafPaths });
-    cp.fillRule = "evenodd";
-    applyStyle(cp, bottomStyle);
-    cp.selected = true;
-
-    triggerUpdateImage();
-    deferUpdateButtonStates();
+    replaceItems(outputs);
+    return true;
   };
 
-  // ── Release ───────────────────────────────────────────────────────────────
-  // Splits any selected CompoundPaths back into their individual child paths.
-  const performRelease = async () => {
-    const paper = await addon.tab.traps.getPaper();
-    const selected = paper.project.selectedItems.filter((item) => item instanceof paper.CompoundPath);
-    if (selected.length < 1) return;
+  const performDivide = (paper) => {
+    const items = getPaintingSelected(paper);
+    if (items.length < 2) return false;
+    replaceItems(divideItems(items, paper));
+    return true;
+  };
 
-    for (const cp of selected) {
-      const parentLayer = cp.layer;
-      const idx = cp.index;
-      const style = cloneStyle(cp);
-      const children = cp.removeChildren();
-      cp.remove();
-      for (let i = 0; i < children.length; i++) {
-        parentLayer.insertChild(idx + i, children[i]);
-        applyStyle(children[i], style);
-        children[i].selected = true;
-      }
+  const performCombine = (paper) => {
+    const roots = getTopLevelSelected(paper);
+    const leaves = roots.flatMap(item => getLeafPaths(item, paper));
+    if (leaves.length < 2) return false;
+    const children = [];
+    for (const leaf of leaves) {
+      const path = pathInSpace(leaf, paper);
+      path.applyMatrix = true;
+      children.push(...(path.children ? path.removeChildren() : [path]));
     }
-    triggerUpdateImage();
-    deferUpdateButtonStates();
+    const compound = new paper.CompoundPath({ children, insert: false });
+    compound.copyAttributes(leaves[0], true);
+    compound.fillRule = "evenodd";
+    const outputs = new Map(roots.map(item => [item, []]));
+    outputs.set(roots[0], [moveFromProject(compound, roots[0].parent)]);
+    replaceItems(outputs);
+    return true;
+  };
+
+  const performRelease = (paper) => {
+    const roots = getTopLevelSelected(paper);
+    if (roots.length !== 1 || !(roots[0] instanceof paper.CompoundPath)) return false;
+    const compound = roots[0];
+    const children = compound.children.map(child => {
+      const path = child.clone(false);
+      path.copyAttributes(compound, true);
+      path.transform(compound.matrix);
+      return path;
+    });
+    replaceItems(new Map([[compound, children]]));
+    return true;
   };
 
   // ── Open / Close ──────────────────────────────────────────────────────────

@@ -9,7 +9,7 @@
     },
     {
       "type": "info",
-      "text": "\"Subtract\" uses the front shape to cut a hole through every selected shape below it. Hold Shift to cut only the back shape, or Alt (Option on macOS) to keep the cutter.",
+      "text": "Cut with the front shape. A line with no fill cuts its drawn width. Ctrl-click (Command-click on Mac) to include outlines on filled cutters. Hold Shift to cut only the back shape, or Alt (Option on Mac) to keep the cutters.",
       "id": "infoSubtract"
     },
     {
