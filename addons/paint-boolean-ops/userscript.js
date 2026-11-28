@@ -78,6 +78,10 @@ export default async function ({ addon, msg }) {
     const btn = e.target.closest("[data-sa-op]");
     if (!btn) return;
     const op = btn.dataset.saOp;
+    if (op === "unite" && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+      void offsetControls.performPaintedUnite(btn);
+      return;
+    }
     if (modDisabledClass && btn.classList.contains(modDisabledClass)) return;
     if (op === "combine") performCombine();
     else if (op === "release") performRelease();
@@ -111,11 +115,13 @@ export default async function ({ addon, msg }) {
   };
 
   const moreUniteBtn = makeMoreItem("unite.svg", msg("unite"), "unite");
+  moreUniteBtn.title = msg("unite-desc");
   const moreSubtractBtn = makeMoreItem("subtract.svg", msg("subtract"), "subtract");
   const moreIntersectBtn = makeMoreItem("intersect.svg", msg("intersect"), "intersect");
   const moreCompoundBtn = makeMoreItem("combine.svg", msg("combine"), "combine");
   const moreExpandBtn = makeMoreItem("expand.svg", msg("expand"), "expand");
   const moreOffsetBtn = makeMoreItem("expand.svg", msg("offset"), "offset");
+  moreOffsetBtn.title = msg("offset-desc");
   const allMoreItems = [moreUniteBtn, moreSubtractBtn, moreIntersectBtn, moreCompoundBtn, moreExpandBtn, moreOffsetBtn];
 
   // ── Enable/disable buttons based on current paper.js selection ─────────
@@ -127,6 +133,16 @@ export default async function ({ addon, msg }) {
   // Schedules updateButtonStates once the round-trip above has settled.
   const deferUpdateButtonStates = () => afterReduxRoundTrip(updateButtonStates);
 
+  let paintModifier = false;
+  const updateModifier = (event) => {
+    const next = !!(event.ctrlKey || event.metaKey);
+    if (next === paintModifier) return;
+    paintModifier = next;
+    deferUpdateButtonStates();
+  };
+  document.addEventListener("keydown", updateModifier);
+  document.addEventListener("keyup", updateModifier);
+  window.addEventListener("blur", updateModifier);
   const offsetControls = createOffsetControls({ addon, msg, deferUpdateButtonStates });
 
   // Reads the current paper.js selection and enables or disables each button
@@ -158,6 +174,7 @@ export default async function ({ addon, msg }) {
     const totalCount = sel.length + textCount;
     const effectiveLeafCount = getPaintingSelected(paper).length;
     const enabled = (op) => {
+      if (op === "unite" && paintModifier) return offsetTargets.length > 0;
       if (op === "unite") return textCount >= 1 || effectiveLeafCount >= 2;
       if (op === "offset") return offsetTargets.length > 0;
       if (op === "expand") return totalCount >= 1;

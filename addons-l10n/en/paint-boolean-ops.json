@@ -1,6 +1,6 @@
 {
   "paint-boolean-ops/unite": "Unite",
-  "paint-boolean-ops/unite-desc": "Unite merges selected shapes into one and fills all overlapping areas.",
+  "paint-boolean-ops/unite-desc": "Unite selected shapes. Ctrl-click (Command-click on Mac) to include painted outlines.",
   "paint-boolean-ops/subtract": "Subtract",
   "paint-boolean-ops/subtract-alt": "Subtract cuts the front shape out of every selected shape beneath it. Hold Alt (Option on macOS) to keep the cutter, or Shift to subtract all front shapes from the back shape only.",
   "paint-boolean-ops/intersect": "Intersect",
@@ -20,5 +20,11 @@
   "paint-boolean-ops/offset-desc": "Grow or shrink the edges. Alt-click to keep the original.",
   "paint-boolean-ops/outline-to-shape": "Outline to Shape",
   "paint-boolean-ops/outline-to-shape-desc": "Outline to Shape - separates stroke into filled outline shape siblings recursively for selected items",
-  "paint-boolean-ops/keep-original": "Keep original"
+  "paint-boolean-ops/keep-original": "Keep original",
+  "paint-boolean-ops/sticker": "Sticker border",
+  "paint-boolean-ops/amount": "Amount",
+  "paint-boolean-ops/border-width": "Border width",
+  "paint-boolean-ops/effect": "Effect",
+  "paint-boolean-ops/paint-incomplete": "Couldn’t combine this selection. Try fewer or simpler shapes.",
+  "paint-boolean-ops/paint-unsupported": "This effect supports solid vector paths and shapes. Try selecting simpler artwork."
 }

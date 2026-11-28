@@ -234,9 +234,9 @@ export class VectorOffsetService {
 
   /** Closed contours use geometric paint even when Canvas draws a false inner rim.
    * For open strokes, compare with the host renderer at a bounded capture scale. */
-  async requestStrokeCommit(jobs) {
-    const end = performance.now() + COMMIT_DEADLINE_MS;
-    const entries = await this.requestCommit(jobs);
+  async requestStrokeCommit(jobs, budgetMs = COMMIT_DEADLINE_MS) {
+    const end = performance.now() + budgetMs;
+    const entries = await this.requestCommit(jobs, budgetMs);
     for (const [i, entry] of entries.entries()) {
       const { path, amount, options } = jobs[i];
       if (entry.result?.status !== "complete" || (path.contours ?? [path]).some(p => p.closed)) continue;
