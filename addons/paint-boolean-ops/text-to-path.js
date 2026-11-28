@@ -366,7 +366,13 @@ export default class TextToPath {
           let arc;
           if (maxDev < SIMPLIFY_TOL_PX) {
             // Straight arm — no interior nodes needed.
-            arc = new paper.Path({ segments: [[ax, ay], [bx, by]], insert: false });
+            arc = new paper.Path({
+              segments: [
+                [ax, ay],
+                [bx, by],
+              ],
+              insert: false,
+            });
           } else {
             arc = new paper.Path({ segments: arcPts.map(([px, py]) => new paper.Point(px, py)), insert: false });
             if (arcPts.length >= 3) arc.simplify(SIMPLIFY_TOL_PX);
@@ -404,7 +410,10 @@ export default class TextToPath {
       } else {
         const simp = this.#rdp(denoised, this.#EPS);
         if (simp.length < 3) continue;
-        path = new paper.Path({ segments: simp.map(([px, py]) => new paper.Point(ox + px / sx, oy + py / sy)), insert: false });
+        path = new paper.Path({
+          segments: simp.map(([px, py]) => new paper.Point(ox + px / sx, oy + py / sy)),
+          insert: false,
+        });
         path.closed = true;
       }
 

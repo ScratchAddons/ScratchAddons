@@ -2,7 +2,15 @@ import { createOffsetControls } from "./offset-controls.js";
 import { applyHotfixes } from "./hotfixes.js";
 import { createPaintToolbarController } from "./toolbar-controller.js";
 import { cleanResult, getLeafPaths, getPaintingSelected, getTopLevelSelected } from "./paper-helpers.js";
-import { clipItem, divideItems, moveFromProject, operationBudget, pathInSpace, replaceItems, unionRegions } from "./boolean-operations.js";
+import {
+  clipItem,
+  divideItems,
+  moveFromProject,
+  operationBudget,
+  pathInSpace,
+  replaceItems,
+  unionRegions,
+} from "./boolean-operations.js";
 
 export default async function ({ addon, msg }) {
   // Redux must be initialized before waitForElement can use reduxCondition.
@@ -141,7 +149,7 @@ export default async function ({ addon, msg }) {
   document.addEventListener("keydown", updateModifier);
   document.addEventListener("keyup", updateModifier);
   window.addEventListener("blur", updateModifier);
-  const offsetControls = createOffsetControls({ addon, msg, deferUpdateButtonStates });
+  const offsetControls = createOffsetControls({ addon, msg, deferUpdateButtonStates, getPaintEditorStateNode });
 
   // Reads the current paper.js selection and enables or disables each button
   // accordingly. Also morphs the Combine/Release and Open/Close buttons.
@@ -157,7 +165,7 @@ export default async function ({ addon, msg }) {
     }
     const paper = await addon.tab.traps.getPaper();
     const sel = getTopLevelSelected(paper);
-    const textCount = sel.filter(item => item instanceof paper.PointText).length;
+    const textCount = sel.filter((item) => item instanceof paper.PointText).length;
     const offsetTargets = offsetControls.getExpandTargets(paper);
     const canOutlineStroke = offsetTargets.some((item) => offsetControls.hasExpandableStrokeInItem(item, paper));
     offsetControls.setOutlineExpandButtonEnabled(canOutlineStroke);
@@ -220,7 +228,12 @@ export default async function ({ addon, msg }) {
       const leaves = getLeafPaths(cutter, paper);
       if (op === "intersect") {
         // One group is a single clip mask; each additional selected root clips again.
-        regions.push(unionRegions(leaves.map(leaf => pathInSpace(leaf, paper)), prepare));
+        regions.push(
+          unionRegions(
+            leaves.map((leaf) => pathInSpace(leaf, paper)),
+            prepare
+          )
+        );
       } else {
         for (const leaf of leaves) {
           if (leaf.hasStroke()) painted.push(leaf);
@@ -250,8 +263,13 @@ export default async function ({ addon, msg }) {
     if (!items.length || (items.length === 1 && !(items[0] instanceof paper.PointText))) return false;
     const bottom = items[0];
     const check = operationBudget(items);
-    const result = cleanResult(unionRegions(items.map(item => pathInSpace(item, paper)), check));
-    const outputs = new Map(items.map(item => [item, []]));
+    const result = cleanResult(
+      unionRegions(
+        items.map((item) => pathInSpace(item, paper)),
+        check
+      )
+    );
+    const outputs = new Map(items.map((item) => [item, []]));
     if (keep && items.length > 1) outputs.delete(items.at(-1));
     if (result) {
       result.copyAttributes(bottom, true);
@@ -270,7 +288,7 @@ export default async function ({ addon, msg }) {
 
   const performCombine = (paper) => {
     const roots = getTopLevelSelected(paper);
-    const leaves = roots.flatMap(item => getLeafPaths(item, paper));
+    const leaves = roots.flatMap((item) => getLeafPaths(item, paper));
     if (leaves.length < 2) return false;
     const children = [];
     for (const leaf of leaves) {
@@ -281,7 +299,7 @@ export default async function ({ addon, msg }) {
     const compound = new paper.CompoundPath({ children, insert: false });
     compound.copyAttributes(leaves[0], true);
     compound.fillRule = "evenodd";
-    const outputs = new Map(roots.map(item => [item, []]));
+    const outputs = new Map(roots.map((item) => [item, []]));
     outputs.set(roots[0], [moveFromProject(compound, roots[0].parent)]);
     replaceItems(outputs);
     return true;
@@ -291,7 +309,7 @@ export default async function ({ addon, msg }) {
     const roots = getTopLevelSelected(paper);
     if (roots.length !== 1 || !(roots[0] instanceof paper.CompoundPath)) return false;
     const compound = roots[0];
-    const children = compound.children.map(child => {
+    const children = compound.children.map((child) => {
       const path = child.clone(false);
       path.copyAttributes(compound, true);
       path.transform(compound.matrix);
@@ -394,20 +412,18 @@ export default async function ({ addon, msg }) {
     deferUpdateButtonStates();
   };
 
-  // ── Trigger scratch-paint undo snapshot ───────────────────────────────────
-  // Walks up the React fiber tree to call handleUpdateImage(), which commits
-  // the current paper.js canvas state to Redux and records an undo entry.
-  // Also refreshes the bounding-box handles, since a boolean op can resize them.
+  function getPaintEditorStateNode() {
+    const canvas = document.querySelector("[class*='paint-editor_canvas-container_']");
+    if (!canvas) return null;
+    let fiber = canvas[addon.tab.traps.getInternalKey(canvas)];
+    while (fiber && typeof fiber.stateNode?.handleUpdateImage !== "function") fiber = fiber.return;
+    return fiber?.stateNode ?? null;
+  }
+
   const triggerUpdateImage = () => {
-    const canvasContainer = document.querySelector("[class*='paint-editor_canvas-container_']");
-    if (!canvasContainer) return;
-    let fiber = canvasContainer[addon.tab.traps.getInternalKey(canvasContainer)];
-    while (fiber && typeof fiber.stateNode?.handleUpdateImage !== "function") {
-      fiber = fiber.return;
-    }
-    if (typeof fiber?.stateNode?.handleUpdateImage === "function") {
-      fiber.stateNode.handleUpdateImage();
-    }
+    const editor = getPaintEditorStateNode();
+    if (!editor) return;
+    editor.handleUpdateImage();
     // Same refresh mechanism scratch-paint uses after zooming.
     afterReduxRoundTrip(() => addon.tab.redux.dispatch({ type: "scratch-paint/select/REDRAW_SELECTION_BOX" }));
   };
@@ -537,7 +553,8 @@ export default async function ({ addon, msg }) {
         if (!addon.self.disabled && getEditorContainer()?.contains(e.target)) deferUpdateButtonStates();
       });
       addon.tab.redux.addEventListener("statechanged", ({ detail }) => {
-        if (detail.prev?.scratchPaint?.selectedItems !== detail.next?.scratchPaint?.selectedItems) deferUpdateButtonStates();
+        if (detail.prev?.scratchPaint?.selectedItems !== detail.next?.scratchPaint?.selectedItems)
+          deferUpdateButtonStates();
       });
       updateButtonStates();
     },

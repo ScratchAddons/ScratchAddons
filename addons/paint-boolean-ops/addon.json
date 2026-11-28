@@ -47,7 +47,7 @@
   "tags": ["editor", "costumeEditor"],
   "versionAdded": "1.46.0",
   "enabledByDefault": false,
-  "libraries": ["scratch-paint"],
+  "libraries": ["scratch-paint", "paper-vector-offset", "clipper2-ts"],
   "userscripts": [
     {
       "url": "userscript.js",

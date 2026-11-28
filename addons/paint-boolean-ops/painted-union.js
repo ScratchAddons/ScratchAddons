@@ -28,13 +28,13 @@ export const closeCapturedPathData = (path) => {
 // Place one result behind the backmost selected branch of the common parent.
 export function insertionAnchor(roots) {
   let parent = roots[0].parent;
-  while (parent && !roots.every(item => item.isDescendant(parent))) parent = parent.parent;
+  while (parent && !roots.every((item) => item.isDescendant(parent))) parent = parent.parent;
   if (!parent) throw Error("unsupported-paint");
-  const branches = roots.map(item => {
+  const branches = roots.map((item) => {
     while (item.parent !== parent) item = item.parent;
     return item;
   });
-  return branches.reduce((bottom, item) => item.index < bottom.index ? item : bottom);
+  return branches.reduce((bottom, item) => (item.index < bottom.index ? item : bottom));
 }
 
 function strokeScale(item) {
@@ -50,7 +50,7 @@ function strokeScale(item) {
 
 function isPainted(color) {
   if (!color || color.alpha === 0) return false;
-  if (color.gradient && color.gradient.stops.some(stop => stop.color.alpha === 0)) throw Error("unsupported-paint");
+  if (color.gradient && color.gradient.stops.some((stop) => stop.color.alpha === 0)) throw Error("unsupported-paint");
   return true;
 }
 
@@ -110,8 +110,12 @@ export async function paintedUnion(paper, roots, service, replacing, budgetMs = 
     if (ms <= 0) throw Error("budget-exceeded");
     return ms;
   }
-  const fills = [], strokes = [], lettering = [];
-  let count = 0, color = null, curves = 0;
+  const fills = [],
+    strokes = [],
+    lettering = [];
+  let count = 0,
+    color = null,
+    curves = 0;
   function collect(item) {
     if (++count > 256) throw Error("budget-exceeded");
     remaining();
@@ -156,8 +160,17 @@ export async function paintedUnion(paper, roots, service, replacing, budgetMs = 
       }
       if (hasStroke) {
         if (item.dashArray?.length) throw Error("unsupported-paint");
-        strokes.push(createPaperGeometryJob(paper, count, path, "stroke", item.strokeWidth * strokeScale(item),
-          { ...options, join: item.strokeJoin, cap: item.strokeCap, miterLimit: item.miterLimit }, space));
+        strokes.push(
+          createPaperGeometryJob(
+            paper,
+            count,
+            path,
+            "stroke",
+            item.strokeWidth * strokeScale(item),
+            { ...options, join: item.strokeJoin, cap: item.strokeCap, miterLimit: item.miterLimit },
+            space
+          )
+        );
       }
     } finally {
       if (shape) path.remove();
@@ -166,8 +179,8 @@ export async function paintedUnion(paper, roots, service, replacing, budgetMs = 
   for (const root of roots) collect(root);
   const byLeaf = new Map();
   function completedPaths(entries, jobs) {
-    const map = new Map(entries.map(entry => [entry.key, entry.result]));
-    return jobs.map(job => {
+    const map = new Map(entries.map((entry) => [entry.key, entry.result]));
+    return jobs.map((job) => {
       const result = map.get(job.key);
       if (result?.status !== "complete") throw Error(result?.status ?? "paint-incomplete");
       return result.paths;
@@ -190,7 +203,7 @@ export async function paintedUnion(paper, roots, service, replacing, budgetMs = 
   }
   if (fills.length) accept(await service.requestCommit(fills, remaining()), fills);
   if (strokes.length) accept(await service.requestStrokeCommit(strokes, remaining()), strokes);
-  let regions = [...byLeaf.values()].filter(paths => paths.length);
+  let regions = [...byLeaf.values()].filter((paths) => paths.length);
   if (!regions.length) throw Error("empty-paint");
   // Merge nearby pieces before gathering the entire selection. Overlapping
   // face details then disappear before they exhaust a single job's vertex limit.
@@ -199,12 +212,17 @@ export async function paintedUnion(paper, roots, service, replacing, budgetMs = 
     for (let i = 0; i < regions.length; i += 2) {
       const contours = regions[i].concat(regions[i + 1] ?? []);
       if (!fitsOffsetJob(contours)) throw Error("budget-exceeded");
-      jobs.push({ key: i, operation: "offsetCompoundPath", path: { contours, fillRule: "nonzero" },
-        amount: 0, options: { fit: "simple", tolerance: 0.1 } });
+      jobs.push({
+        key: i,
+        operation: "offsetCompoundPath",
+        path: { contours, fillRule: "nonzero" },
+        amount: 0,
+        options: { fit: "simple", tolerance: 0.1 },
+      });
     }
     const entries = await service.requestCommit(jobs, remaining());
     regions = completedPaths(entries, jobs);
-    if (regions.some(paths => !paths.length)) throw Error("paint-incomplete");
+    if (regions.some((paths) => !paths.length)) throw Error("paint-incomplete");
   } while (regions.length > 1);
   return { path: { contours: regions[0], fillRule: "nonzero" }, color };
 }

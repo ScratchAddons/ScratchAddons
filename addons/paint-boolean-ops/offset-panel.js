@@ -70,7 +70,9 @@ export function createOffsetPanel(msg) {
     unit.hidden = keepRow.hidden = sticker;
     fixedUnit.hidden = colourRow.hidden = !sticker;
     const labels = sticker ? ["none", null, "wider"] : ["shrink", "original", "grow"];
-    stops.forEach((stop, i) => { stop.textContent = labels[i] ? msg(labels[i]) : ""; });
+    stops.forEach((stop, i) => {
+      stop.textContent = labels[i] ? msg(labels[i]) : "";
+    });
   }
   return { panel, effectButtons, value, unit, keepInput, colour, track, done, showMode };
 }

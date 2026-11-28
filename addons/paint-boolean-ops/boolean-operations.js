@@ -40,7 +40,9 @@ export function unionRegions(paths, check) {
 // A synchronous Paper call cannot be interrupted mid-intersection. Limit
 // operands before starting and check elapsed time between pairs.
 export function operationBudget(roots) {
-  let items = 0, segments = 0, pairs = 0;
+  let items = 0,
+    segments = 0,
+    pairs = 0;
   function count(item) {
     if (++items > 512) throw Error("budget-exceeded");
     segments += item.segments?.length ?? 0;
@@ -62,13 +64,13 @@ function clipStroke(path, clip, op, paper) {
   for (const part of parts) {
     const result = part.clone(false)[op](clip, { trace: false, insert: false });
     const paths = result.children ? result.removeChildren() : [result];
-    pieces.push(...paths.filter(p => p.length > 0));
+    pieces.push(...paths.filter((p) => p.length > 0));
   }
   if (!pieces.length) return null;
   return pieces.length === 1 ? pieces[0] : new paper.CompoundPath({ children: pieces, insert: false });
 }
 
-export function clipItem(item, regions, op, paper, check = operationBudget([item, ...regions])) {
+export function clipItem(item, regions, op, paper, check) {
   if (item.clipMask || item.clipped) throw Error("unsupported-paint");
   if (item instanceof paper.Group) {
     const group = item.clone({ insert: false, deep: false });
@@ -108,14 +110,17 @@ export function connectedPieces(region, paper) {
   const entries = [];
   for (const path of paths) {
     const point = path.getInteriorPoint();
-    const parent = entries.findLast(e => e.path.bounds.contains(path.bounds) && e.path.contains(point));
+    const parent = entries.findLast(({ path: outer }) => outer.bounds.contains(path.bounds) && outer.contains(point));
     const hole = !!parent && !parent.hole;
     const holes = [];
     if (hole) parent.holes.push(path);
     entries.push({ path, hole, holes });
   }
-  return entries.filter(e => !e.hole).map(({ path, holes }) =>
-    holes.length ? new paper.CompoundPath({ children: [path, ...holes], insert: false }) : path);
+  return entries
+    .filter((e) => !e.hole)
+    .map(({ path, holes }) =>
+      holes.length ? new paper.CompoundPath({ children: [path, ...holes], insert: false }) : path
+    );
 }
 
 export function divideItems(items, paper) {
@@ -143,7 +148,7 @@ export function divideItems(items, paper) {
     if (exclusive) next.push({ path: exclusive, owner });
     regions = next;
   }
-  const outputs = new Map(items.map(item => [item, []]));
+  const outputs = new Map(items.map((item) => [item, []]));
   for (const { path, owner } of regions) {
     for (const piece of connectedPieces(path, paper)) {
       piece.copyAttributes(owner, true);
