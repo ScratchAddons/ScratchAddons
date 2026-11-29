@@ -85,7 +85,7 @@ export default async function ({ addon, msg }) {
     if (modDisabledClass && btn.classList.contains(modDisabledClass)) return;
     const rect = btn.getBoundingClientRect();
     try {
-      if (op === "offset") return await paintActions.performOffset(btn, e.altKey);
+      if (op === "offset") return await paintActions.performOffset(btn);
       const paper = await addon.tab.traps.getPaper();
       let changed;
       if (op === "combine") changed = performCombine(paper);

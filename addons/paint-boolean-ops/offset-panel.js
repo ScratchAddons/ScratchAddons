@@ -47,10 +47,6 @@ export function createOffsetPanel(msg) {
   const keepInput = node("input", "keep-original");
   keepInput.type = "checkbox";
   keepRow.append(keepInput, document.createTextNode(msg("keep-original")));
-  const modifier = /Mac|iPhone|iPad/.test(navigator.platform) ? "Option" : "Alt";
-  const shortcut = node("kbd", null, modifier);
-  shortcut.title = msg("offset-desc");
-  keepRow.append(shortcut);
   const colourRow = node("label", "colour-row", msg("border-color"));
   const colour = node("input", "border-color");
   colour.type = "color";

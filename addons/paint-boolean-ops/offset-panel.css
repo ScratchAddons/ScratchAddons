@@ -176,14 +176,6 @@
 .sa-pbo-keep-original {
   margin: 0;
 }
-.sa-pbo-keep-row kbd {
-  margin-inline-start: auto;
-  padding: 0.05rem 0.25rem;
-  border: 1px solid var(--editorDarkMode-border, #d0d2da);
-  border-radius: 0.25rem;
-  font: inherit;
-  font-size: 0.75rem;
-}
 .sa-pbo-border-color {
   cursor: pointer;
   width: 2.3rem;
