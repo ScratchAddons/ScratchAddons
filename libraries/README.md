@@ -9,7 +9,7 @@ Third-party libraries included are:
 - [chart.js 3.9.1](https://unpkg.com/chart.js@3.9.1/dist/chart.min.js) (MIT)
 - [color-picker-web-component 1.3.7](https://unpkg.com/color-picker-web-component@1.3.7/dist/color-picker-esm.min.js) (MIT)
 - [comlink 4.4.1](https://unpkg.com/comlink@4.4.1/dist/umd/comlink.js) (Apache-2.0)
-- Paper Vector Offset (MIT) with [clipper2-ts 2.0.1-20](https://www.npmjs.com/package/clipper2-ts/v/2.0.1-20) (Boost Software License 1.0). Both notices are included in the Worker.
+- [Paper Vector Offset 0.1.0-preview.1](https://github.com/griffpatch/paper-vector-offset/releases/tag/v0.1.0-preview.1) (MIT) with [clipper2-ts 2.0.1-20](https://www.npmjs.com/package/clipper2-ts/v/2.0.1-20) (Boost Software License 1.0). Both notices are included in the Worker.
 - [Sora](https://fonts.google.com/specimen/Sora) (OFL)
 - [Fuse.js 6.6.2](https://unpkg.com/fuse.js@6.6.2/dist/fuse.esm.min.js) (Apache-2.0)
 - [idb 7.1.1](https://unpkg.com/idb@7.1.1/build/umd.js) (ISC)
