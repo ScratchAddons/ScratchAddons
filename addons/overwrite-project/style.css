@@ -1,0 +1,118 @@
+#sa-overwrite-button:before {
+  background-image: url("./upload.svg");
+  display: inline-block;
+  margin-inline-end: 0.25rem;
+  background-repeat: no-repeat;
+  background-position: center center;
+  background-size: contain;
+  width: 0.875rem;
+  height: 0.875rem;
+  vertical-align: bottom;
+  content: "";
+}
+
+.sa-overwrite-modal {
+  box-sizing: border-box;
+  width: 460px;
+  max-width: 90%;
+}
+
+.sa-overwrite-modal-content {
+  padding: 1.5rem 2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+}
+
+.sa-overwrite-description {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  opacity: 0.85;
+}
+
+.sa-overwrite-drop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px dashed var(--darkWww-border, #d9d9d9);
+  border-radius: 0.5rem;
+  padding: 1.5rem 1rem;
+  text-align: center;
+  cursor: pointer;
+  color: inherit;
+  opacity: 0.8;
+  transition: border-color 0.15s, opacity 0.15s;
+}
+
+.sa-overwrite-drop:hover,
+.sa-overwrite-drop.drag-over {
+  border-color: #855cd6;
+  opacity: 1;
+}
+
+.sa-overwrite-drop.has-file {
+  border-style: solid;
+  border-color: #855cd6;
+  opacity: 1;
+  font-weight: 600;
+}
+
+.sa-overwrite-drop-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.sa-overwrite-progress {
+  height: 4px;
+  background: var(--darkWww-border, rgba(0, 0, 0, 0.1));
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.sa-overwrite-progress-fill {
+  height: 100%;
+  width: 0;
+  background: #855cd6;
+  transition: width 0.2s;
+}
+
+.sa-overwrite-progress-fill.ok {
+  background: #0fbd8c;
+}
+
+.sa-overwrite-progress-fill.err {
+  background: #ff6680;
+}
+
+.sa-overwrite-status {
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+.sa-overwrite-status.ok {
+  color: #0fbd8c;
+}
+
+.sa-overwrite-status.err {
+  color: #ff6680;
+}
+
+.sa-overwrite-buttons {
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+}
+
+.sa-overwrite-submit:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+@media (max-width: 767px) {
+  #sa-overwrite-button {
+    display: none;
+  }
+}

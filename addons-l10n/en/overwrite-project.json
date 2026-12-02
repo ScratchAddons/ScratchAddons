@@ -1,0 +1,12 @@
+{
+  "overwrite-project/overwrite": "Overwrite",
+  "overwrite-project/overwrite-title": "Overwrite project from an .sb3 file",
+  "overwrite-project/modal-title": "Overwrite project",
+  "overwrite-project/modal-description": "Choose an .sb3 file to overwrite this project's contents. Title, instructions, notes and credits, and thumbnail will stay as they are.",
+  "overwrite-project/drop-zone": "Drop .sb3 file here or click to choose",
+  "overwrite-project/upload-and-save": "Upload and save",
+  "overwrite-project/uploading": "Uploading…",
+  "overwrite-project/cancel": "Cancel",
+  "overwrite-project/saved-reloading": "Saved. Reloading…",
+  "overwrite-project/auth-error": "Could not verify your Scratch session. Try refreshing the page."
+}

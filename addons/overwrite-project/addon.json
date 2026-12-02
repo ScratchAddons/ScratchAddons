@@ -1,0 +1,26 @@
+{
+  "name": "Project page overwrite button",
+  "description": "Adds an Overwrite button on your project pages to upload an .sb3 file directly without opening the editor. Only uploads changed assets and preserves the project's title, instructions, notes and credits, and thumbnail.",
+  "tags": ["community", "projectPage"],
+  "versionAdded": "1.46.0",
+  "credits": [
+    {
+      "name": "InsanityStudio",
+      "link": "https://github.com/InsanityStudio/s3uploader"
+    }
+  ],
+  "userscripts": [
+    {
+      "url": "userscript.js",
+      "matches": ["projects"]
+    }
+  ],
+  "userstyles": [
+    {
+      "url": "style.css",
+      "matches": ["projects"]
+    }
+  ],
+  "dynamicDisable": true,
+  "dynamicEnable": true
+}
