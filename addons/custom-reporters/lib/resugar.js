@@ -66,13 +66,14 @@ function resugarTarget(target, ctx) {
     const isReporterCall = b => b.opcode === 'procedures_call' && !!b.mutation && R.has(b.mutation.proccode);
 
     function matchPop(b) {
-        if (b.opcode !== 'data_setvariableto') return null;
+        if (!b || b.opcode !== 'data_setvariableto') return null;
         const v = b.fields && b.fields.VARIABLE;
         if (!v || !String(v[0]).startsWith(C.TEMP_PREFIX)) return null;
         const iid = U.blockInSlot(b.inputs && b.inputs.VALUE);
         const it = iid && blocks[iid];
         if (!it || it.opcode !== 'data_itemoflist' || !hasStackField(it.fields)) return null;
         const delId = b.next && deletesLastItem(blocks[b.next]) ? b.next : null;
+        if (!delId) return null;
         return { tmp: v[0], delId };
     }
 
@@ -185,28 +186,37 @@ function resugarTarget(target, ctx) {
         return true;
     }
 
+    function stripPopPair(callId, popItem) {
+        if (!popItem || popItem.kind !== 'pop' || popItem.tmp !== C.TEMP_PREFIX + callId) return false;
+        U.cutOut(blocks, popItem.setId, popItem.delId);
+        U.deleteTree(blocks, popItem.setId);
+        U.deleteTree(blocks, popItem.delId);
+        return true;
+    }
+
+    function foldOrStrip(targetId, seq) {
+        while (seq.length) {
+            if (tryFold(targetId, seq)) return;
+            if (seq.length >= 2 && seq[0].kind === 'call' && seq[1].kind === 'pop' &&
+                stripPopPair(seq[0].id, seq[1])) {
+                seq.splice(0, 2);
+                continue;
+            }
+            break;
+        }
+        for (let i = 0; i + 1 < seq.length; i++) {
+            if (seq[i].kind === 'call' && seq[i + 1].kind === 'pop' &&
+                stripPopPair(seq[i].id, seq[i + 1])) {
+                i++;
+            }
+        }
+    }
+
     function processChain(firstId) {
         let cur = firstId;
         let seq = [];
         while (cur) {
             const b = blocks[cur];
-
-            if (isReporterCall(b)) {
-                const setId = b.next;
-                const setBlock = setId && blocks[setId];
-                const pop = setBlock && matchPop(setBlock);
-                if (pop && pop.tmp === C.TEMP_PREFIX + cur) {
-                    const delId = pop.delId;
-                    const after = delId ? blocks[delId].next : blocks[setId].next;
-                    b.next = after;
-                    if (after) blocks[after].parent = cur;
-                    U.deleteTree(blocks, setId);
-                    if (delId) U.deleteTree(blocks, delId);
-                    if (ctx && ctx.standaloneReporters) ctx.standaloneReporters.add(cur);
-                    cur = after;
-                    continue;
-                }
-            }
 
             const discard = isReporterCall(b) && deletesLastItem(blocks[b.next]);
             if (isReporterCall(b) && !discard) {
@@ -221,7 +231,7 @@ function resugarTarget(target, ctx) {
                     cur = blocks[pop.delId].next;
                     continue;
                 }
-                tryFold(cur, seq);
+                foldOrStrip(cur, seq);
                 seq = [];
             }
             if (discard) {
@@ -236,6 +246,20 @@ function resugarTarget(target, ctx) {
                 if (f) processChain(f);
             }
             cur = b.next;
+        }
+
+        if (seq.length >= 2) {
+            const lastCall = seq[seq.length - 2];
+            const lastPop = seq[seq.length - 1];
+            if (lastCall.kind === 'call' && lastPop.kind === 'pop' &&
+                lastPop.tmp === C.TEMP_PREFIX + lastCall.id && !blocks[lastPop.delId].next) {
+                if (seq.length > 2) foldOrStrip(lastCall.id, seq.slice(0, -2));
+                stripPopPair(lastCall.id, lastPop);
+                if (blocks[lastCall.id].topLevel && !blocks[lastCall.id].next &&
+                    ctx && ctx.standaloneReporters) {
+                    ctx.standaloneReporters.add(lastCall.id);
+                }
+            }
         }
     }
 

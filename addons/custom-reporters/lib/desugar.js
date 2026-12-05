@@ -255,6 +255,7 @@ function desugarTarget(target, ctx) {
             ctx.usesStack = true;
             ctx.tmpVars.add(C.TEMP_PREFIX + sid);
             const pop = mkPopGroup(blocks, sid, '');
+            U.linkUp(blocks, pop);
             U.insertAfter(blocks, sid, pop[0], pop[1]);
         }
     }

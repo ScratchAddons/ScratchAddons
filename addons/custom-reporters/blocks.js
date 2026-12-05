@@ -156,7 +156,7 @@ export function enforceReporterWarps(workspace) {
             const code = block.getProcCode ? block.getProcCode() : mutation && mutation.getAttribute('proccode');
             if (code && reporters.has(code)) {
                 setMutationWarp(block, code);
-                block.addonReporter_ = true;
+                if (block.outputConnection) block.addonReporter_ = true;
             }
         }
     }
