@@ -14,17 +14,13 @@
       "link": "https://scratch.mit.edu/users/Br0tcraft/"
     }
   ],
-  "tags": [
-    "editor"
-  ],
+  "tags": ["editor"],
   "versionAdded": "1.46.0",
   "enabledByDefault": false,
   "userscripts": [
     {
       "url": "userscript.js",
-      "matches": [
-        "projects"
-      ]
+      "matches": ["projects"]
     }
   ]
 }
