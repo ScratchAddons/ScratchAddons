@@ -4,7 +4,7 @@
   "info": [
     {
       "type": "info",
-      "text": "All custom reporters automatically enable \"Run without screen refresh\"",
+      "text": "Custom reporters automatically enable \"Run without screen refresh\" and cannot currently be used inside \"wait\" or \"when [loudness / timer] > ()\" blocks",
       "id": "infoUnite"
     }
   ],
