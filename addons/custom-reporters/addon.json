@@ -1,0 +1,30 @@
+{
+  "name": "Custom Reporters",
+  "description": "Lets custom blocks return values so you can use them like reporter blocks. Projects remain 100% compatible with regular Scratch and work without this add-on",
+  "info": [
+    {
+      "type": "info",
+      "text": "All custom reporters automatically enable \"Run without screen refresh\"",
+      "id": "infoUnite"
+    }
+  ],
+  "credits": [
+    {
+      "name": "Br0tcraft",
+      "link": "https://scratch.mit.edu/users/Br0tcraft/"
+    }
+  ],
+  "tags": [
+    "editor"
+  ],
+  "versionAdded": "1.46.0",
+  "enabledByDefault": false,
+  "userscripts": [
+    {
+      "url": "userscript.js",
+      "matches": [
+        "projects"
+      ]
+    }
+  ]
+}
