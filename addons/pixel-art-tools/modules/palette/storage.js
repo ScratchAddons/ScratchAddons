@@ -1,4 +1,5 @@
 import { sanitizeHex } from "./normalize-color.js";
+import { getSelectedCostume } from "../selected-costume.js";
 
 const PALETTE_LIMIT = 64;
 const PROJECT_MAGIC = " // _pixel_art_palette_project";
@@ -88,17 +89,16 @@ export function createStorageModule(addon, vm, runtime, msg, state, ui) {
 
   const getCostumeKey = (c) => c?.name || c?.md5Ext || c?.md5 || c?.assetId;
   const getTarget = () => vm.editingTarget;
-  const getCostume = (t) => t?.sprite?.costumes?.[t.currentCostume];
 
   const readCostumePaletteId = () => {
     const t = getTarget(),
-      key = getCostumeKey(getCostume(t));
+      key = getCostumeKey(getSelectedCostume(t));
     return key ? loadMappings(t)[key] : null;
   };
 
   const writeCostumePaletteId = (paletteId) => {
     const t = getTarget(),
-      key = getCostumeKey(getCostume(t));
+      key = getCostumeKey(getSelectedCostume(t));
     if (!(t && key && paletteId)) return;
     const mappings = loadMappings(t);
     mappings[key] = paletteId;

@@ -32,6 +32,7 @@ export function createCanvasAdjuster(addon, paper) {
     helpersHidden = false,
     paperColorListenerAttached = false,
     lastThemeSignature = null;
+  let viewFitFrame = 0;
   const getAllowedRect = () => getOutlineLayer()?.data?.artboardRect || null;
   const fillContextClamp = createFillContextClamp(addon, paper, getAllowedRect);
   const resetProjectCache = () => {
@@ -107,8 +108,10 @@ export function createCanvasAdjuster(addon, paper) {
   const fitViewToArtboard = (w, h) => {
     const view = paper?.view;
     if (!view) return;
-    requestAnimationFrame(() => {
-      if (paper.view !== view || addon.self.disabled || !getAllowedRect()) return;
+    cancelAnimationFrame(viewFitFrame);
+    viewFitFrame = requestAnimationFrame(() => {
+      const artboard = getAllowedRect();
+      if (paper.view !== view || addon.self.disabled || artboard?.width !== w || artboard.height !== h) return;
       const rect = view.element?.getBoundingClientRect?.();
       const [availW, availH] = [rect?.width || view.size?.width || 0, rect?.height || view.size?.height || 0];
       if (!availW || !availH) return;
@@ -295,6 +298,7 @@ export function createCanvasAdjuster(addon, paper) {
   };
 
   const disable = () => {
+    cancelAnimationFrame(viewFitFrame);
     fillContextClamp.disable();
     // Cached originals belong to one project only. Never restore them into a
     // replacement project, including when no event arrived during unmount.

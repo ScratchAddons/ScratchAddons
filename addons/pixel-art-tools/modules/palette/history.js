@@ -24,10 +24,11 @@ export function createPaletteHistory(addon, state, redux, restore, addDrawingCol
     if (action.type === "scratch-paint/undo/CLEAR") return clear();
     if (action.type === "scratch-paint/undo/SNAPSHOT") {
       endEdit();
-      // Add drawing colors to the stroke's own undo step, after it is recorded.
-      // Ignore initial costume snapshots and snapshots created for swatches.
+      // Add drawing colors to the stroke's own undo step. Scratch also takes a
+      // BITMAP_SKIP_CONVERT snapshot on mount, even with existing undo entries.
       if (
         state.enabled &&
+        action.snapshot?.paintEditorFormat === "BITMAP" &&
         before.pointer >= 0 &&
         !changes.has(action.snapshot) &&
         DRAWING_MODES.includes(next.scratchPaint.mode)

@@ -1,4 +1,5 @@
 import { createElement as el } from "./create-element.js";
+import { COSTUME_LIST_SELECTOR, getSelectedCostume } from "./selected-costume.js";
 
 const BRUSH_SIZES = [1, 2, 3, 4];
 
@@ -18,6 +19,8 @@ export function createControlsModule(
   paper = null
 ) {
   let lastCostumeKey = null;
+  let lastCostume = null;
+  let lastTarget = null;
   let sizeDirty = false;
 
   const isBitmap = () => redux.state.scratchPaint?.format?.startsWith("BITMAP");
@@ -27,21 +30,15 @@ export function createControlsModule(
   // Read the active costume once so pixel mode can derive its default canvas size
   // from the real bitmap dimensions and notice when Scratch has switched costumes.
   const getCostumeInfo = () => {
-    const vm = addon.tab.traps.vm;
-    // There may be no editing target while a project is loading or being replaced.
-    const target = vm.editingTarget;
-    const targetId = target?.id || null;
-    const costumeIndex = target?.currentCostume ?? null;
-    const costume = target?.sprite?.costumes?.[target.currentCostume];
-    if (!costume?.size) return { key: null, size: null };
+    const target = addon.tab.traps.vm.editingTarget;
+    const costume = getSelectedCostume(target);
+    if (!costume?.size) return { target, costume, key: null, size: null };
     // Scratch reports resolution-1 bitmaps at half the pixel dimensions we want
     // to use as the pixel-mode canvas baseline, so normalize them here.
     const mul = costume.bitmapResolution === 1 ? 2 : 1;
     const size = { width: Math.round(costume.size[0] * mul), height: Math.round(costume.size[1] * mul) };
-    // Treat the active costume as changed if Scratch switches slots or replaces
-    // the underlying asset in-place without moving it in the costume list.
-    const key = `${targetId}:${costumeIndex}:${costume.md5}:${size.width}:${size.height}`;
-    return { key, size };
+    const key = `${costume.md5}:${size.width}:${size.height}`;
+    return { target, costume, key, size };
   };
 
   const updatePixelModeState = (enabled) => {
@@ -57,8 +54,13 @@ export function createControlsModule(
     animationPreview?.[enabled ? "show" : "hide"]();
   };
 
-  const updateBrushSelection = (size) =>
-    [...state.brushButtons.children].forEach((btn) => (btn.dataset.selected = +btn.dataset.size === size));
+  const updateBrushSelection = (size) => {
+    for (const button of state.brushButtons.children) {
+      const selected = Number(button.dataset.size) === size;
+      button.dataset.selected = selected;
+      button.setAttribute("aria-pressed", selected);
+    }
+  };
 
   const setPixelMode = (enabled) => {
     state.pixelModeDesired = enabled;
@@ -116,11 +118,25 @@ export function createControlsModule(
     const bitmap = isBitmap();
     state.controlsGroup.classList.toggle("sa-pixel-art-hidden", !bitmap);
 
-    if (!bitmap && state.enabled) {
-      updatePixelModeState(false);
-      canvasAdjuster.disable();
-      updateBrushControlVisibility();
-    } else if (state.restoreSafeSizePending && state.lastSafeSize) {
+    if (!bitmap) {
+      if (state.enabled) {
+        updatePixelModeState(false);
+        canvasAdjuster.disable();
+        updateBrushControlVisibility();
+      }
+      return;
+    }
+
+    const { target, costume, key, size } = getCostumeInfo();
+    if (!costume) return;
+    const selectionChanged = costume !== lastCostume || target !== lastTarget;
+    const costumeDataChanged = key && key !== lastCostumeKey;
+    lastCostume = costume;
+    lastTarget = target;
+    lastCostumeKey = key;
+
+    if (selectionChanged) state.restoreSafeSizePending = false;
+    if (state.restoreSafeSizePending && state.lastSafeSize) {
       // raster-crop-override can request a one-shot rollback to the last safe
       // applied size if Scratch tries to auto-shrink the canvas around content.
       state.restoreSafeSizePending = false;
@@ -129,35 +145,27 @@ export function createControlsModule(
       if (state.enabled) {
         canvasAdjuster.enable(width, height);
       }
-    } else if (bitmap) {
-      const { key, size } = getCostumeInfo();
-      const desired = computeDesiredSize(size);
-
-      // UPDATE_VIEW_BOUNDS runs before the VM finishes encoding the bitmap.
-      // Only sync when the costume data changes, not on every view update with
-      // the old dimensions. targetsUpdate notifies us when encoding completes,
-      // regardless of image size or device speed.
-      const costumeChanged = key && key !== lastCostumeKey;
+    } else {
+      // The VM publishes updated dimensions after encoding. Refresh the
+      // artboard on those updates without disturbing the user's view.
+      if (selectionChanged || costumeDataChanged) {
+        const desired = computeDesiredSize(size);
+        applySizeToInputs(desired.width, desired.height);
+        sizeDirty = false;
+      }
 
       if (state.pixelModeDesired && !state.enabled) {
-        if (costumeChanged) {
-          applySizeToInputs(desired.width, desired.height);
-          sizeDirty = false;
-        }
-        lastCostumeKey = key;
         setPixelMode(true);
         return;
       }
 
-      if (costumeChanged) {
-        applySizeToInputs(desired.width, desired.height);
-        sizeDirty = false;
-      }
-      lastCostumeKey = key;
-
       if (state.enabled) {
-        canvasAdjuster.enable(state.pendingSize.width, state.pendingSize.height);
-        state.lastSafeSize = { width: state.pendingSize.width, height: state.pendingSize.height };
+        const { width, height } = state.pendingSize;
+        const sizeChanged = width !== state.lastSafeSize.width || height !== state.lastSafeSize.height;
+        // Scratch keeps the view between costumes on the same sprite. Fit
+        // and center the destination only when its artboard size differs.
+        canvasAdjuster.enable(width, height, { fitView: selectionChanged && sizeChanged });
+        state.lastSafeSize = { width, height };
       }
     }
   };
@@ -166,7 +174,8 @@ export function createControlsModule(
     // Running scripts also emit targetsUpdate for position and other sprite
     // properties. Only refresh for costume changes while the editor is mounted.
     if (addon.self.disabled || !isCostumeEditorActive() || !isBitmap() || !canvasAdjuster.isReady()) return;
-    if (state.restoreSafeSizePending || getCostumeInfo().key !== lastCostumeKey) {
+    const { target, costume, key } = getCostumeInfo();
+    if (state.restoreSafeSizePending || costume !== lastCostume || target !== lastTarget || key !== lastCostumeKey) {
       updatePixelModeVisibility();
     }
   };
@@ -286,7 +295,16 @@ export function createControlsModule(
     BRUSH_SIZES.forEach((size) => {
       const preview = el("span", { className: "sa-pixel-art-brush-preview" });
       Object.assign(preview.style, { width: `${size * 5}px`, height: `${size * 5}px` });
-      const btn = el("button", { type: "button", className: "sa-pixel-art-brush-button" }, [preview]);
+      const btn = el(
+        "button",
+        {
+          type: "button",
+          className: "sa-pixel-art-brush-button",
+          title: msg("brushSizeTooltip", { size }),
+          ariaLabel: msg("brushSize", { size }),
+        },
+        [preview]
+      );
       btn.dataset.size = size;
       btn.onclick = () => {
         redux.dispatch({ type: "scratch-paint/brush-mode/CHANGE_BIT_BRUSH_SIZE", brushSize: size });
@@ -299,6 +317,10 @@ export function createControlsModule(
     updateBrushSelection(redux.state.scratchPaint?.bitBrushSize ?? 1);
     updateBrushControlVisibility();
 
+    const costumeListObserver = new MutationObserver(() => {
+      onTargetsUpdate();
+      palette.onCostumeSelectionChange();
+    });
     while (true) {
       const zoomControls = await addon.tab.waitForElement("[class*='paint-editor_zoom-controls_']", {
         markAsSeen: true,
@@ -322,6 +344,18 @@ export function createControlsModule(
       // of paint snapping (2) and onion skinning (1), regardless of load order.
       addon.tab.appendToSharedSpace({ space: "paintEditorZoomControls", element: wrapper, order: 3 });
 
+      costumeListObserver.disconnect();
+      const costumeList = document.querySelector(COSTUME_LIST_SELECTOR);
+      if (costumeList) {
+        costumeListObserver.observe(costumeList, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ["class"],
+        });
+      }
+      palette.onCostumeSelectionChange();
+
       const container = await addon.tab.waitForElement("[class*='mode-tools']");
       if (!container.contains(brushContainer)) container.appendChild(brushContainer);
       updateBrushControlVisibility();
@@ -333,7 +367,7 @@ export function createControlsModule(
     state.pixelModeDesired = false;
     canvasAdjuster.disable();
     updatePixelModeState(false);
-    if (state.brushButtons) state.brushButtons.dataset.visible = false;
+    if (state.brushButtons) updateBrushControlVisibility();
     document.body.classList.remove("sa-pixel-art-mode-active");
   };
   const handleReenabled = () => {

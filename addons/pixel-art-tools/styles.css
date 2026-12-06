@@ -70,6 +70,44 @@
   box-sizing: border-box;
 }
 
+body.sa-pixel-art-mode-active [class*="paint-editor_canvas-controls_"] {
+  align-items: center;
+  flex-wrap: wrap;
+  row-gap: 0.25rem;
+  height: auto;
+}
+
+body.sa-pixel-art-mode-active [class*="paint-editor_bitmap-button_"] {
+  flex-shrink: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  height: auto;
+  align-items: center;
+}
+
+body.sa-pixel-art-mode-active:not(.sa-pixel-art-compact-editor) [class*="paint-editor_bitmap-button_"] {
+  min-height: 36px;
+  padding-block: 0.25rem;
+}
+
+body.sa-pixel-art-mode-active [class*="paint-editor_bitmap-button-icon_"] {
+  flex-shrink: 0;
+}
+
+body.sa-pixel-art-mode-active [class*="paint-editor_button-text_"] {
+  width: auto;
+  overflow-wrap: anywhere;
+}
+
+body.sa-pixel-art-mode-active .sa-paintEditorZoomControls-wrapper {
+  align-items: center;
+  flex-wrap: wrap;
+  row-gap: 0.25rem;
+  max-width: 100%;
+  height: auto !important;
+  margin-inline-start: auto;
+}
+
 /* Panels (Palette & Animation) */
 .sa-pixel-art-palette,
 .sa-pixel-art-animation {

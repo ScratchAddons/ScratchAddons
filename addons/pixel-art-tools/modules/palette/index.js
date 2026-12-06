@@ -2,6 +2,7 @@ import { createStorageModule } from "./storage.js";
 import { createUIModule } from "./ui.js";
 import { bindFloatingPanel } from "../floating-panel.js";
 import { createElement as el } from "../create-element.js";
+import { getSelectedCostume } from "../selected-costume.js";
 
 /** @typedef {import("../types.js").PixelArtPalette} PixelArtPalette */
 /** @typedef {import("../types.js").PixelArtState} PixelArtState */
@@ -60,32 +61,32 @@ export function createPaletteModule(addon, state, redux, msg, console) {
     redux.state.scratchGui?.editorTab?.activeTabIndex === 1 &&
     !redux.state.scratchGui?.mode?.isPlayerOnly;
   let lastTarget = null;
+  let lastCostume = null;
   let lastCostumeName = null;
   let lastStage = null;
-  const getCostumeName = () => vm.editingTarget?.sprite?.costumes?.[vm.editingTarget.currentCostume]?.name;
 
   const syncPalette = () => {
     if (!isCostumeEditorActive()) return;
     const stage = runtime.getTargetForStage();
-    if (!stage || !vm.editingTarget) return;
-    const costumeName = getCostumeName();
-    const contextChanged = vm.editingTarget !== lastTarget || costumeName !== lastCostumeName;
-    const currentId = state.selectedPaletteId;
+    const target = vm.editingTarget;
+    const costume = getSelectedCostume(target);
+    if (!stage || !costume) return;
+    const contextChanged = target !== lastTarget || costume !== lastCostume || costume.name !== lastCostumeName;
     const loaded = storage.loadProjectPalettes();
     const palettesChanged =
       (loaded.length > 0 || stage !== lastStage) && JSON.stringify(loaded) !== JSON.stringify(state.projectPalettes);
     if (palettesChanged) state.projectPalettes = loaded;
     ensureActivePalette();
     const paletteId = storage.readCostumePaletteId();
-    const findId = (id) => state.projectPalettes.some((p) => p.id === id);
-    const selectedId = findId(paletteId) ? paletteId : findId(currentId) ? currentId : state.projectPalettes[0].id;
-    lastTarget = vm.editingTarget;
-    lastCostumeName = costumeName;
+    const selectedId = state.projectPalettes.some((p) => p.id === paletteId) ? paletteId : state.projectPalettes[0].id;
+    lastTarget = target;
+    lastCostume = costume;
+    lastCostumeName = costume.name;
     lastStage = stage;
     // Our own palette writes also emit PROJECT_CHANGED. Keep the existing DOM
     // and swatch edit when the stored data already matches the current palette.
     if (contextChanged || palettesChanged || selectedId !== state.selectedPaletteId) {
-      setActivePalette(selectedId, !findId(paletteId) && !findId(currentId));
+      setActivePalette(selectedId, false);
     }
   };
 
@@ -179,20 +180,21 @@ export function createPaletteModule(addon, state, redux, msg, console) {
     }
   };
 
-  const onTargetsUpdate = () => {
+  const onCostumeSelectionChange = () => {
     // Sprite movement emits this event too. Palette mappings only depend on
     // the editing target and costume name, not position or bitmap encoding.
     if (!isCostumeEditorActive()) return;
-    if (vm.editingTarget !== lastTarget || getCostumeName() !== lastCostumeName) scheduleSync();
+    const costume = getSelectedCostume(vm.editingTarget);
+    if (vm.editingTarget !== lastTarget || costume !== lastCostume || costume?.name !== lastCostumeName) scheduleSync();
   };
 
   const attachVmListeners = () => {
     state.teardownVmListeners?.();
-    vm.on("targetsUpdate", onTargetsUpdate);
+    vm.on("targetsUpdate", onCostumeSelectionChange);
     vm.on("PROJECT_CHANGED", scheduleSync);
     vm.on("PROJECT_LOADED", scheduleSync);
     state.teardownVmListeners = () => {
-      vm.removeListener("targetsUpdate", onTargetsUpdate);
+      vm.removeListener("targetsUpdate", onCostumeSelectionChange);
       vm.removeListener("PROJECT_CHANGED", scheduleSync);
       vm.removeListener("PROJECT_LOADED", scheduleSync);
       state.teardownVmListeners = null;
@@ -229,6 +231,7 @@ export function createPaletteModule(addon, state, redux, msg, console) {
   return {
     updatePaletteSelection: ui.updatePaletteSelection,
     renderPalette: ui.renderPalette,
+    onCostumeSelectionChange,
     setupPalettePanel,
     updatePaletteColorFromFill: ui.updatePaletteColorFromFill,
   };
