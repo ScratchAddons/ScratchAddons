@@ -286,7 +286,7 @@ export function createOffsetControls({
     const session = activeSession;
     if (!session) return;
     const frame = session.completedFrame;
-    const shouldCommit = commit && hasOffset(session.value);
+    const shouldCommit = commit && hasOffset(session.value) && session.records.length > 0;
 
     activeSession = null;
     session.originGuide.remove();
@@ -323,7 +323,7 @@ export function createOffsetControls({
       }
       return;
     }
-    paper.project.deselectAll();
+    if (session.sticker) paper.project.deselectAll();
     for (const record of session.records) {
       const finalItem = rebuildTree(record.tree, resultMap, paper);
       record.original.selected = false;

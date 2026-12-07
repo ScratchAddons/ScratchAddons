@@ -15,6 +15,13 @@ export const referenceRadius = (item) => {
   return Number.isFinite(radius) && radius > 0 ? radius : null;
 };
 
+// SVG can give a straight open path a default fill even though it encloses no area.
+const isOpenLine = (path) => {
+  if (path.closed) return false;
+  const curves = path.curves.filter((curve) => !curve.point1.equals(curve.point2) || curve.hasHandles());
+  return curves.every((curve) => curve.isCollinear(curves[0]));
+};
+
 // Capture the hierarchy once. Each leaf keeps the Worker template reused while dragging.
 const captureTree = (item, paper, capture) => {
   if (!item.visible || item.guide || item.clipMask) return { type: "preserve", source: item };
@@ -35,8 +42,10 @@ const captureTree = (item, paper, capture) => {
     if (!item.content.trim() || (!item.hasFill() && !item.hasStroke())) return { type: "preserve", source: item };
   } else {
     if (!(path instanceof paper.Path || path instanceof paper.CompoundPath)) return { type: "preserve", source: item };
-    const closed = path instanceof paper.CompoundPath ? path.children.every((child) => child.closed) : path.closed;
-    if (!item.fillColor && !closed) return { type: "preserve", source: item };
+    const contours = path instanceof paper.CompoundPath ? path.children : [path];
+    if ((!item.hasFill() && contours.some((contour) => !contour.closed)) || contours.every(isOpenLine)) {
+      return { type: "preserve", source: item };
+    }
   }
   if (capture.next >= MAX_VECTOR_OFFSET_BATCH_JOBS) {
     capture.limitReached = true;
@@ -83,7 +92,13 @@ export function captureOffsetArtwork(paper, selected, region, color) {
     capture.leaves.push(backing);
     records = [{ original: base, tree: backing, preview: null }];
   } else {
-    records = selected.map((original) => ({ original, tree: captureTree(original, paper, capture), preview: null }));
+    records = [];
+    // A selected root with no offsettable leaves can stay in place through preview and commit.
+    for (const original of selected) {
+      const leafCount = capture.leaves.length;
+      const tree = captureTree(original, paper, capture);
+      if (capture.leaves.length > leafCount) records.push({ original, tree, preview: null });
+    }
   }
   if (capture.limitReached) {
     console.warn(
