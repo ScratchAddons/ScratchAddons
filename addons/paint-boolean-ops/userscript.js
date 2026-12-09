@@ -546,6 +546,13 @@ export default async function ({ addon, msg }) {
       document.addEventListener("keyup", (e) => {
         if (!addon.self.disabled && getEditorContainer()?.contains(e.target)) deferUpdateButtonStates();
       });
+      // Scratch can change the selection while keyboard focus is outside the editor.
+      addon.tab.redux.addEventListener("statechanged", ({ detail: { prev, next } }) => {
+        if (!addon.self.disabled && prev?.scratchPaint?.selectedItems !== next?.scratchPaint?.selectedItems) {
+          deferUpdateButtonStates();
+        }
+      });
+      addon.self.addEventListener("reenabled", deferUpdateButtonStates);
       updateButtonStates();
     },
   });
