@@ -1,4 +1,4 @@
-# Text styles in the costume editor
+# Fonts and text formatting in costume editor
 
 The addon extends Scratch's vector Text tool. The font picker previews a face on the canvas when you pause over a row. Click to select a face, then click outside or double-click the row to apply it. Escape restores the previous font. The toolbar also offers weight, alignment, and a live line-spacing slider.
 
