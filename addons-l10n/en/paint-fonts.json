@@ -16,9 +16,13 @@
   "paint-fonts/font-move": "Move font picker with drag or arrow keys",
   "paint-fonts/font-resize": "Resize font picker with drag or arrow keys",
   "paint-fonts/font-more": "Show more fonts",
-  "paint-fonts/font-browse": "Browse",
+  "paint-fonts/font-browse": "More fonts",
   "paint-fonts/font-browse-all": "Browse all fonts",
   "paint-fonts/font-quick-view": "Return to the quick font list",
+  "paint-fonts/font-explore": {
+    "string": "Click “{moreFonts}” to explore!",
+    "developer_comment": "{moreFonts} is the label on the button that opens the full font catalogue."
+  },
   "paint-fonts/font-search-all-for": "Search all fonts for “{query}”",
   "paint-fonts/font-all": "All fonts",
   "paint-fonts/font-your-fonts": "Your fonts",

@@ -461,8 +461,17 @@
   scrollbar-width: thin;
 }
 
-.sa-font-results {
+.sa-font-results,
+.sa-font-discovery {
   padding: 0.25rem var(--sa-font-inset);
+}
+
+.sa-font-discovery-link {
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 0.125em;
 }
 
 .sa-font-row {

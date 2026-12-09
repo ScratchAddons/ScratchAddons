@@ -18,6 +18,10 @@ const face = { name: "SA Example Font", family, style: "regular" };
 family.defaultFace = face;
 family.faces = new Map([[face.style, face]]);
 
+const english = new LocalizationProvider();
+english.messages = messages;
+const englishMessage = (key, values) => english.get(`paint-fonts/${key}`, values);
+
 beforeEach(() => {
   vi.resetAllMocks();
   loadCatalogue.mockResolvedValue([family]);
@@ -37,7 +41,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function openBrowse(msg = (key) => key) {
+function openQuick(msg = (key) => key) {
   const tool = {};
   const text = { content: "High score" };
   const applyFont = vi.fn();
@@ -55,8 +59,13 @@ function openBrowse(msg = (key) => key) {
   document.body.append(picker.element);
   picker.update(tool, text);
   picker.element.querySelector(".sa-font-trigger").click();
-  picker.element.querySelector(".sa-font-browse").click();
   return { picker, text, applyFont, popup: picker.element.querySelector(".sa-font-popup") };
+}
+
+function openBrowse(msg) {
+  const context = openQuick(msg);
+  context.popup.querySelector(".sa-font-browse").click();
+  return context;
 }
 
 async function chooseFont(msg) {
@@ -71,6 +80,52 @@ async function chooseFont(msg) {
   row.click();
   return { ...context, row };
 }
+
+test("an empty Your fonts section invites the user to open the catalogue", async () => {
+  const { picker, popup } = openQuick(englishMessage);
+  expect(popup.querySelector(".sa-font-browse").textContent).toBe("More fonts");
+  const discovery = popup.querySelector(".sa-font-discovery");
+  expect(discovery.hidden).toBe(false);
+  expect(discovery.querySelector(".sa-font-section").textContent).toBe("Your fonts");
+  const link = discovery.querySelector("button");
+  expect(link.textContent).toBe("Click “More fonts” to explore!");
+  expect(loadCatalogue).not.toHaveBeenCalled();
+
+  link.click();
+  expect(discovery.hidden).toBe(true);
+  expect(popup.querySelector(".sa-font-browse").getAttribute("aria-pressed")).toBe("true");
+  await vi.waitFor(() => expect(popup.textContent).toContain("Example Font"));
+  picker.close();
+});
+
+test("starred fonts fill the Your fonts section", async () => {
+  localStorage.setItem("sa-paint-text-style-fonts", JSON.stringify({ starred: [family.name] }));
+  const { picker, popup } = openQuick(englishMessage);
+  await vi.waitFor(() => expect(popup.querySelector(".sa-font-result").textContent).toBe(family.name));
+  expect(popup.querySelector(".sa-font-section").textContent).toBe("Your fonts");
+  expect(popup.querySelector(".sa-font-discovery").hidden).toBe(true);
+  picker.close();
+});
+
+test("an empty quick search can continue in the catalogue with the same query", async () => {
+  const { picker, popup } = openQuick(englishMessage);
+  const search = popup.querySelector(".sa-font-search");
+  search.value = "Example";
+  search.dispatchEvent(new Event("input"));
+  const discovery = popup.querySelector(".sa-font-discovery");
+  expect(discovery.hidden).toBe(false);
+  const link = discovery.querySelector("button");
+  expect(link.textContent).toBe("Search all fonts for “Example”");
+  expect(loadCatalogue).not.toHaveBeenCalled();
+
+  link.focus();
+  link.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  expect(search.value).toBe("Example");
+  expect(document.activeElement).toBe(search);
+  expect(discovery.hidden).toBe(true);
+  await vi.waitFor(() => expect(popup.querySelector(".sa-font-result")?.textContent).toBe(family.name));
+  picker.close();
+});
 
 test("an outside click dismisses a failed font choice without applying it", async () => {
   prepareFont.mockResolvedValue("google-load-error");

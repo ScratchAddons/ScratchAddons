@@ -86,7 +86,6 @@ export default function createFontPicker({
   dragHandle.title = msg("font-move");
   dragHandle.setAttribute("aria-label", msg("font-move"));
   const browseToggle = button(msg("font-browse"), "sa-font-action sa-font-browse");
-  browseToggle.setAttribute("aria-label", msg("font-browse-all"));
   const filters = document.createElement("div");
   filters.id = "sa-font-filters";
   filters.className = "sa-font-filters";
@@ -114,6 +113,11 @@ export default function createFontPicker({
   header.append(searchRow, filters, similarHeader);
   const resultPane = document.createElement("div");
   resultPane.className = "sa-font-result-pane";
+  const discovery = document.createElement("div");
+  discovery.className = "sa-font-discovery";
+  const discoveryLabel = document.createElement("div");
+  const discover = button("", "sa-font-action sa-font-discovery-link");
+  discovery.append(discoveryLabel, discover);
   const results = document.createElement("div");
   results.id = "sa-font-results";
   results.className = "sa-font-results";
@@ -121,7 +125,7 @@ export default function createFontPicker({
   results.setAttribute("aria-label", msg("font-families"));
   browseToggle.setAttribute("aria-controls", `${filters.id} ${results.id}`);
   const more = button(msg("font-more"), "sa-font-action sa-font-more");
-  resultPane.append(results, more);
+  resultPane.append(discovery, results, more);
   const details = document.createElement("div");
   details.className = "sa-font-preview";
   const footerStar = button("", "sa-font-action sa-font-star sa-font-footer-star");
@@ -464,9 +468,17 @@ export default function createFontPicker({
     const headings = new Map();
     matching = findResults(search.value, headings);
     const typed = search.value.trim();
-    browseToggle.title = browsing
-      ? msg("font-quick-view")
-      : msg(!matching.length && typed ? "font-search-all-for" : "font-browse-all", { query: typed });
+    const noQuickMatches = !browsing && !matching.length && !!typed;
+    const noPersonalFonts = !browsing && !typed && matching.every((family) => family.native);
+    discovery.hidden = !noQuickMatches && !noPersonalFonts;
+    if (!discovery.hidden) {
+      discoveryLabel.className = noQuickMatches ? "sa-font-empty" : "sa-font-section";
+      discoveryLabel.textContent = msg(noQuickMatches ? "font-no-quick-results" : "font-your-fonts");
+      discover.textContent = noQuickMatches
+        ? msg("font-search-all-for", { query: typed })
+        : msg("font-explore", { moreFonts: browseToggle.textContent });
+    }
+    browseToggle.title = msg(browsing ? "font-quick-view" : "font-browse-all");
     renderTags();
     more.hidden = matching.length <= shown;
     matching = matching.slice(0, shown);
@@ -509,7 +521,7 @@ export default function createFontPicker({
       updateStar(star, family);
       results.appendChild(row);
     });
-    if (!matching.length) {
+    if (!matching.length && !noQuickMatches) {
       const empty = Object.assign(document.createElement("div"), {
         textContent: msg(browsing ? "font-no-results" : "font-no-quick-results"),
       });
@@ -709,6 +721,7 @@ export default function createFontPicker({
   window.addEventListener("resize", positionPopup);
   search.addEventListener("input", refreshResults);
   browseToggle.addEventListener("click", () => switchView(!browsing));
+  discover.addEventListener("click", () => switchView(true));
   function toggleStar(family) {
     const { name } = family;
     if (!starred.delete(name)) starred.add(name);
@@ -822,7 +835,7 @@ export default function createFontPicker({
     }
     const fromSearch = event.target === search;
     const fromRowAction = results.contains(event.target) && event.target.matches(".sa-font-star, .sa-font-forget");
-    const fromPopupAction = [footerStar, similar, back].includes(event.target);
+    const fromPopupAction = [footerStar, similar, back, discover].includes(event.target);
     if ((fromRowAction || fromPopupAction) && event.key === "Enter") {
       event.preventDefault();
       event.stopPropagation();

@@ -18,11 +18,11 @@ The toolbar offers **Bold** or a weight menu, depending on the font. Use the **F
 
 ## Find and preview fonts
 
-Open the font dropdown for **Your fonts** and **Scratch fonts**. Your list includes fonts you've starred or used recently, as well as fonts used in the current project. Search filters the list shown. Select **Browse** to search the full Google Fonts catalogue with the same search text.
+Open the font dropdown for **Your fonts** and **Scratch fonts**. Your list includes fonts you've starred or used recently, as well as fonts used in the current project. When **Your fonts** is empty, the link under it opens the full catalogue. Select **More fonts** to open the catalogue at any time. If the quick list has no matches, select **Search all fonts** to continue with the same query.
 
-![The quick font list showing a starred font, a recent font, and Scratch's built-in fonts.](../../.github/docs/paint-fonts/quick-list.png)
+![The quick font list showing the exploration link under Your fonts and Scratch's built-in fonts.](../../.github/docs/paint-fonts/quick-list.png)
 
-In **Browse**, select tags to narrow the results. Pause over a font to preview it on the canvas. Moving away from the row returns to your selection. Click a row to select it, then click outside the picker or double-click the row to apply it. Press **Escape** to close the picker and return to the previously applied font.
+In the full catalogue, select tags to narrow the results. Pause over a font to preview it on the canvas. Moving away from the row returns to your selection. Click a row to select it, then click outside the picker or double-click the row to apply it. Press **Escape** to close the picker and return to the previously applied font.
 
 ![The font picker filtered by Chunky and Playful, with Cherry Bomb One previewed on the costume.](../../.github/docs/paint-fonts/browse-tags.png)
 
