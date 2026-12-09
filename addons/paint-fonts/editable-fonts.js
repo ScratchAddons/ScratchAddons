@@ -73,10 +73,9 @@ export function projectFontNames(targets) {
 // Paper's SVG importer bakes the SVG transform into the path. Fit it back from the
 // matching outline, and check every control point so reshaped artwork stays as artwork.
 function recoverTextMatrix(paper, shape, pathData) {
-  const expected = new paper.CompoundPath({ insert: false, pathData });
+  const pathsOf = (item) => (item instanceof paper.Path ? [item] : item.children);
   function getPoints(item, transform) {
-    const paths = item instanceof paper.Path ? [item] : item.children;
-    return paths.flatMap((path) =>
+    return pathsOf(item).flatMap((path) =>
       path.segments.flatMap(({ point, handleIn, handleOut }) =>
         [point, point.add(handleIn), point.add(handleOut)].map((coordinate) => transform(path, coordinate))
       )
@@ -115,12 +114,19 @@ function recoverTextMatrix(paper, shape, pathData) {
     return null;
   }
 
-  const points = () => getPoints(expected, (path, point) => path.localToGlobal(point));
-  const matrix = fit(points());
-  if (matrix) return matrix;
-  // Scratch normalizes path winding on import, including after a horizontal or vertical flip.
-  for (const contour of expected.children) contour.reverse();
-  return fit(points());
+  function fitOutline(outline) {
+    const points = () => getPoints(outline, (path, point) => path.localToGlobal(point));
+    const matrix = fit(points());
+    if (matrix) return matrix;
+    // Scratch normalizes path winding on import, including after a horizontal or vertical flip.
+    for (const contour of pathsOf(outline)) contour.reverse();
+    return fit(points());
+  }
+
+  const makeOutline = () => new paper.CompoundPath({ insert: false, pathData });
+  // Paper can remove redundant segments from the costume outline. Apply the same cleanup
+  // to the reference and still check every remaining control point.
+  return fitOutline(makeOutline()) || fitOutline(makeOutline().reduce({ simplify: true }));
 }
 
 export default function hookEditableFonts({ addon, paper, clearPreview }) {
