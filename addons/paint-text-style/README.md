@@ -49,12 +49,11 @@ Run `node tools/generate-paint-font-catalogue.mjs` from the repository root to r
 
 ### Testing
 
-Run these commands from the root of a clean checkout with Node 22 or later. The explicit prefix keeps the test dependencies in that checkout, even if it is nested inside another npm project.
+Run the addon and OpenType.js regression tests together from the root of a clean checkout with Node 22 or later. The explicit prefix keeps the test dependencies in that checkout, even if it is nested inside another npm project.
 
 ```sh
 npm install --prefix . --no-save --package-lock=false vitest@4.1.8 jsdom@25.0.1
 npx --prefix . vitest run tests/paint-text-style
-node --test tests/opentype-class-chaining.test.mjs
 ```
 
 For browser testing, use a disposable vector costume with two lines of text:

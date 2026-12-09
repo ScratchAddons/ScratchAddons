@@ -1,6 +1,5 @@
-import assert from "node:assert/strict";
-import test from "node:test";
-import { Font, Glyph, Path } from "../libraries/thirdparty/cs/opentype-2.0.0.min.mjs";
+import { expect, test } from "vitest";
+import { Font, Glyph, Path } from "../../libraries/thirdparty/cs/opentype-2.0.0.min.mjs";
 
 const coverage = { format: 2, ranges: [{ start: 1, end: 1, index: 0 }] };
 const lookBehindX = { format: 2, ranges: [{ start: 5, end: 5, classId: 1 }] };
@@ -62,16 +61,16 @@ const glyphNames = (font, text) => font.stringToGlyphs(text).map((glyph) => glyp
 
 test("class-based chaining changes a glyph only when both surrounding classes match", () => {
   const font = createFont();
-  assert.deepEqual(glyphNames(font, "xab"), ["x", "a.alt", "b"]);
-  assert.deepEqual(glyphNames(font, "ab"), ["a", "b"]);
-  assert.deepEqual(glyphNames(font, "xac"), ["x", "a", "c"]);
+  expect(glyphNames(font, "xab")).toEqual(["x", "a.alt", "b"]);
+  expect(glyphNames(font, "ab")).toEqual(["a", "b"]);
+  expect(glyphNames(font, "xac")).toEqual(["x", "a", "c"]);
 });
 
 test("an earlier matching no-op class rule blocks later subtables", () => {
   const font = createFont();
   const lookup = font.tables.gsub.lookups[0];
   lookup.subtables.unshift({ ...lookup.subtables[0], chainClassSet: [null, [{ ...rule, lookupRecords: [] }]] });
-  assert.deepEqual(glyphNames(font, "xab"), ["x", "a", "b"]);
+  expect(glyphNames(font, "xab")).toEqual(["x", "a", "b"]);
 });
 
 test("an unused multiple substitution stays harmless, and a matching one fails cleanly", () => {
@@ -81,8 +80,8 @@ test("an unused multiple substitution stays harmless, and a matching one fails c
     lookupFlag: 0,
     subtables: [{ substFormat: 1, coverage, sequences: [[4, 3]] }],
   };
-  assert.deepEqual(glyphNames(font, "ac"), ["a", "c"]);
-  assert.throws(() => glyphNames(font, "xab"), /Unsupported nested OpenType lookup/);
+  expect(glyphNames(font, "ac")).toEqual(["a", "c"]);
+  expect(() => glyphNames(font, "xab")).toThrow(/Unsupported nested OpenType lookup/);
 });
 
 test("class chaining skips marks outside the filtering set and leaves them in the output", () => {
@@ -94,8 +93,8 @@ test("class chaining skips marks outside the filtering set and leaves them in th
     classDef: { format: 1, startGlyph: 6, classes: [3, 3] },
     markGlyphSets: [{ format: 1, glyphs: [7] }],
   };
-  assert.deepEqual(glyphNames(font, "x\u0301a\u0301b"), ["x", "\u0301", "a.alt", "\u0301", "b"]);
-  assert.deepEqual(glyphNames(font, "xa\u0300b"), ["x", "a", "\u0300", "b"]);
+  expect(glyphNames(font, "x\u0301a\u0301b")).toEqual(["x", "\u0301", "a.alt", "\u0301", "b"]);
+  expect(glyphNames(font, "xa\u0300b")).toEqual(["x", "a", "\u0300", "b"]);
 });
 
 test("glyph-based chaining checks the whole context before substituting or rejecting a rule", () => {
@@ -105,8 +104,8 @@ test("glyph-based chaining checks the whole context before substituting or rejec
   chain.lookupFlag = replacement.lookupFlag = 0x0008;
   chain.subtables = [{ substFormat: 1, coverage, chainRuleSets: [[glyphRule]] }];
   font.tables.gdef = { classDef: { format: 1, startGlyph: 6, classes: [3, 3] } };
-  assert.deepEqual(glyphNames(font, "x\u0301ab\u0301c"), ["x", "\u0301", "a.alt", "b", "\u0301", "c"]);
+  expect(glyphNames(font, "x\u0301ab\u0301c")).toEqual(["x", "\u0301", "a.alt", "b", "\u0301", "c"]);
   glyphRule.lookupRecords = [{ sequenceIndex: 1, lookupListIndex: 1 }];
-  assert.deepEqual(glyphNames(font, "xac"), ["x", "a", "c"]);
-  assert.throws(() => glyphNames(font, "xabc"), /Unsupported OpenType chained substitution at a later glyph/);
+  expect(glyphNames(font, "xac")).toEqual(["x", "a", "c"]);
+  expect(() => glyphNames(font, "xabc")).toThrow(/Unsupported OpenType chained substitution at a later glyph/);
 });
