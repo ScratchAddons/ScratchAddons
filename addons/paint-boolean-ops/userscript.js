@@ -1,4 +1,4 @@
-import { createPaintActions } from "./paint-actions.js";
+﻿import { createPaintActions } from "./paint-actions.js";
 import { applyHotfixes } from "./hotfixes.js";
 import { createPaintToolbarController } from "./toolbar-controller.js";
 import {
@@ -19,8 +19,8 @@ import {
 } from "./boolean-operations.js";
 
 export default async function ({ addon, msg }) {
-  // Redux must be initialized before waitForElement can use reduxCondition.
-  addon.tab.redux.initialize();
+  await addon.tab.redux.initialize();
+  await addon.tab.scratchClassReady();
 
   // Mangled disabled-state class, populated after first DOM injection.
   let modDisabledClass = "";
@@ -82,7 +82,7 @@ export default async function ({ addon, msg }) {
       void paintActions.performPaintedUnite(btn);
       return;
     }
-    if (modDisabledClass && btn.classList.contains(modDisabledClass)) return;
+    if ([...btn.classList].some((name) => name.includes("mod-disabled"))) return;
     const rect = btn.getBoundingClientRect();
     try {
       if (op === "offset") return await paintActions.performOffset(btn);
@@ -104,7 +104,7 @@ export default async function ({ addon, msg }) {
   shapingSection.addEventListener("click", handleClick);
 
   for (const button of allMoreItems) button.addEventListener("click", handleClick);
-  let moreItemDisabledClasses = [];
+  const moreMenuDisabledClass = addon.tab.scratchClass("fixed-tools_mod-disabled");
 
   // ── Enable/disable buttons based on current paper.js selection ─────────
   // Runs fn after React's next two paint frames. This is necessary because
@@ -128,6 +128,10 @@ export default async function ({ addon, msg }) {
   document.addEventListener("keyup", updateModifier);
   window.addEventListener("blur", updateModifier);
   const paintActions = createPaintActions({ addon, msg, deferUpdateButtonStates, getPaintEditorStateNode });
+
+  // Include paths inside Groups and CompoundPaths, not only top-level shapes.
+  const getOpenClosePaths = (paper) =>
+    paper.project.selectedItems.filter((item) => item.layer?.data?.isPaintingLayer && item instanceof paper.Path);
 
   // Reads the current paper.js selection and enables or disables each button
   // accordingly. Also morphs the Combine/Release and Open/Close buttons.
@@ -162,7 +166,7 @@ export default async function ({ addon, msg }) {
         btn.classList.toggle(modDisabledClass, !enabled(btn.dataset.saOp));
       }
     }
-    const disabledClasses = new Set([...moreItemDisabledClasses, modDisabledClass].filter(Boolean));
+    const disabledClasses = [moreMenuDisabledClass, modDisabledClass].filter(Boolean);
     for (const btn of allMoreItems) {
       for (const cls of disabledClasses) {
         btn.classList.toggle(cls, !enabled(btn.dataset.saOp));
@@ -175,7 +179,7 @@ export default async function ({ addon, msg }) {
       button.querySelector("img").src = `${addon.self.dir}/icons/${compoundOp}.svg`;
       button.querySelector("span").textContent = msg(compoundOp);
     }
-    const paths = sel.filter((item) => item instanceof paper.Path);
+    const paths = getOpenClosePaths(paper);
     const allOpen = paths.length > 0 && paths.every((p) => !p.closed);
     const openCloseLabel = allOpen ? msg("close-shape") : msg("open-shape");
     const openCloseDesc = allOpen ? msg("close-shape-desc") : msg("open-shape-desc");
@@ -304,13 +308,10 @@ export default async function ({ addon, msg }) {
   const performOpenClose = async () => {
     const paper = await addon.tab.traps.getPaper();
 
-    const sel = paper.project.selectedItems.filter(
-      (item) => item.layer?.data?.isPaintingLayer && item instanceof paper.Path && item.parent instanceof paper.Layer
-    );
+    const paths = getOpenClosePaths(paper);
+    if (!paths.length) return;
 
-    if (!sel.length) return;
-
-    for (const path of sel) {
+    for (const path of paths) {
       if (path.closed) {
         const n = path.segments.length;
 
@@ -402,13 +403,7 @@ export default async function ({ addon, msg }) {
   };
 
   // ── Open/Close button in the mode-tools context bar ───────────────────
-  // The mode-tools bar ([class*='mode-tools_mode-tools']) appears next to
-  // Fill/Outline/Stroke in the lower-toolbar and shows context-specific
-  // buttons (Curved, Pointed, Delete) when path-editing tools are active.
-  // We inject Open/Close there, using the same button/icon/label classes as
-  // the native buttons, so it looks like a first-class member of the bar.
-  // The injection is re-run on every CHANGE_MODE dispatch because React
-  // rebuilds the mode-tools children when the active tool changes.
+  // Open/Close belongs to Reshape's Curved/Pointed group beside Fill and Outline.
 
   let modeToolsOCBtn = null; // <span role=button>
   let modeToolsOCIcon = null; // <img>
@@ -437,22 +432,22 @@ export default async function ({ addon, msg }) {
   buildModeToolsBtn();
 
   // ── Mode-tools injection ──────────────────────────────────────────────────
-  // Inserts the Open/Close button after "Pointed" in the Reshape mode-tools
-  // bar. Removes it in all other modes. Called on every CHANGE_MODE event
-  // because React rebuilds mode-tools children when the active tool changes.
-  const injectModeToolsBtn = () => {
-    const mode = addon.tab.redux.state?.scratchPaint?.mode;
-    if (mode !== "RESHAPE") {
-      modeToolsOCBtn.remove();
-      return;
-    }
+  // Open/Close belongs to Reshape's sub-toolbar, which changes independently
+  // of the fixed toolbar/More menu, so we watch it separately.
+  const modeToolsGroupSelector = "[class*='mode-tools_mode-tools_'] [class*='mode-tools_mod-dashed-border_']";
+  const isReshapeState = (state) =>
+    state?.scratchGui?.editorTab?.activeTabIndex === 1 &&
+    !state.scratchGui?.mode?.isPlayerOnly &&
+    state.scratchPaint?.mode === "RESHAPE";
+  const showOpenCloseButton = () => !addon.self.disabled && isReshapeState(addon.tab.redux.state);
 
-    // Find the dashed-border group (contains Curved + Pointed in Reshape mode).
-    const dashedGroup = document.querySelector(
-      "[class*='mode-tools_mode-tools_'] [class*='mode-tools_mod-dashed-border_']"
-    );
-    if (!dashedGroup) {
-      modeToolsOCBtn.remove();
+  const removeModeToolsBtn = () => {
+    modeToolsOCBtn.remove();
+  };
+
+  const injectModeToolsBtn = (dashedGroup) => {
+    if (!showOpenCloseButton() || !dashedGroup) {
+      removeModeToolsBtn();
       return;
     }
 
@@ -480,9 +475,39 @@ export default async function ({ addon, msg }) {
     deferUpdateButtonStates();
   };
 
-  addon.self.addEventListener("disabled", () => {
-    modeToolsOCBtn?.remove();
+  // React can replace the Curved/Pointed group after tool or layout changes.
+  // Watch each new group so Open/Close is added without waiting for More.
+  const watchModeTools = async () => {
+    while (true) {
+      const dashedGroup = await addon.tab.waitForElement(modeToolsGroupSelector, {
+        markAsSeen: true,
+        condition: showOpenCloseButton,
+        reduxCondition: isReshapeState,
+      });
+      injectModeToolsBtn(dashedGroup);
+    }
+  };
+  watchModeTools();
+
+  // React can also reuse the same group, so recheck it after React updates.
+  const syncModeToolsBtn = () =>
+    afterReduxRoundTrip(() => injectModeToolsBtn(document.querySelector(modeToolsGroupSelector)));
+
+  addon.tab.redux.addEventListener("statechanged", ({ detail }) => {
+    if (isReshapeState(detail.prev) === isReshapeState(detail.next)) return;
+    // Remove now so React cannot carry the button into Select or Text, then
+    // recheck after React finishes updating the mode-tools bar.
+    if (!isReshapeState(detail.next)) removeModeToolsBtn();
+    syncModeToolsBtn();
   });
+
+  addon.self.addEventListener("disabled", () => {
+    removeModeToolsBtn();
+  });
+  addon.self.addEventListener("reenabled", () => {
+    syncModeToolsBtn();
+  });
+  syncModeToolsBtn();
 
   const toolbarController = createPaintToolbarController({
     addon,
@@ -506,11 +531,7 @@ export default async function ({ addon, msg }) {
       }
       if (disabledClass) modDisabledClass = disabledClass;
     },
-    onToolbarMutation: injectModeToolsBtn,
-    onOverflowItemsMounted: ({ disabledClasses }) => {
-      moreItemDisabledClasses = disabledClasses;
-      deferUpdateButtonStates();
-    },
+    onOverflowItemsMounted: deferUpdateButtonStates,
     onReady: () => {
       // Cache the editor container. Re-query only when React replaces it.
       let editorContainer = null;
@@ -524,10 +545,6 @@ export default async function ({ addon, msg }) {
       });
       document.addEventListener("keyup", (e) => {
         if (!addon.self.disabled && getEditorContainer()?.contains(e.target)) deferUpdateButtonStates();
-      });
-      addon.tab.redux.addEventListener("statechanged", ({ detail }) => {
-        if (detail.prev?.scratchPaint?.selectedItems !== detail.next?.scratchPaint?.selectedItems)
-          deferUpdateButtonStates();
       });
       updateButtonStates();
     },
