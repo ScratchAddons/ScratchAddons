@@ -252,6 +252,8 @@ export default function hookEditableFonts({ addon, paper, clearPreview }) {
 
           const text = new paper.PointText({ insert: false, content: data.content });
           text.style = item.style;
+          // Scratch includes text stroke width in the SVG bounds even when the stroke has no color.
+          if (!text.hasStroke()) text.strokeWidth = 0;
           text.fontFamily = font.name;
           text.fontWeight = weight;
           text.fontSize = data.fontSize;
