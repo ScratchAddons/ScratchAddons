@@ -23,6 +23,8 @@ LICENSE export-ignore
 eslint.config.mjs export-ignore
 .* export-ignore
 dist export-ignore
+tests/opentype-class-chaining.test.mjs export-ignore
+tests/paint-text-style export-ignore
 typedef.js export-ignore
 
 libraries/README.md -export-ignore
