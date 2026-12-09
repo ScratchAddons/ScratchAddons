@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import messages from "../../addons-l10n/en/paint-text-style.json";
 import createFontPicker from "../../addons/paint-text-style/font-picker.js";
 import { fontOutlineError, loadCatalogue, prepareFont } from "../../addons/paint-text-style/google-fonts.js";
+import LocalizationProvider from "../../libraries/common/cs/l10n.js";
 
 vi.mock("../../addons/paint-text-style/google-fonts.js", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -58,8 +59,8 @@ function openBrowse(msg = (key) => key) {
   return { picker, text, applyFont, popup: picker.element.querySelector(".sa-font-popup") };
 }
 
-async function chooseFont() {
-  const context = openBrowse();
+async function chooseFont(msg) {
+  const context = openBrowse(msg);
   const row = await vi.waitFor(() => {
     const result = [...context.popup.querySelectorAll(".sa-font-result")].find(
       (item) => item.textContent === family.name
@@ -124,16 +125,38 @@ test("double-clicking a loading row waits for its existing request and then appl
   expect(popup.hidden).toBe(true);
 });
 
+test("the selected font and its style follow the translator's word order", async () => {
+  const italicFamily = { ...family, faces: new Map() };
+  const italic = { ...face, family: italicFamily, style: "italic" };
+  italicFamily.defaultFace = italic;
+  italicFamily.faces.set(italic.style, italic);
+  loadCatalogue.mockResolvedValue([italicFamily]);
+  prepareFont.mockResolvedValue("");
+  const l10n = new LocalizationProvider();
+  l10n.messages = {
+    ...messages,
+    "paint-text-style/font-name-with-style": "{style} ({font})",
+    "paint-text-style/font-italic": "Cursiva",
+  };
+  const { picker } = await chooseFont((key, values) => l10n.get(`paint-text-style/${key}`, values));
+  const trigger = picker.element.querySelector(".sa-font-trigger");
+  expect(trigger.textContent).toBe("Cursiva (Example Font)");
+  expect(trigger.title).toBe("Cursiva (Example Font)");
+});
+
 test("Browse filters by Spooky and searches font names without hidden tags", async () => {
   loadCatalogue.mockResolvedValue([
     { name: "Creepster", tags: { spooky: 100 } },
     { name: "Ballet", tags: { script: 100 } },
     { name: "Fancy Example", tags: {} },
   ]);
-  const { picker, popup } = openBrowse((key) => messages[`paint-text-style/${key}`] || key);
+  const l10n = new LocalizationProvider();
+  l10n.messages = messages;
+  const { picker, popup } = openBrowse((key, values) => l10n.get(`paint-text-style/${key}`, values));
   const buttons = [...popup.querySelectorAll(".sa-font-tag")];
   const labels = buttons.map((button) => button.textContent);
   expect(labels).toContain("Spooky");
+  expect(labels).toContain("Script");
   expect(labels).not.toContain("Bold");
   expect(labels).not.toContain("Fancy");
 

@@ -21,7 +21,7 @@ export default async function ({ addon, msg }) {
   const toolbar = document.createElement("div");
   toolbar.className = "sa-text-style";
   toolbar.setAttribute("role", "group");
-  toolbar.setAttribute("aria-label", msg("text-styles"));
+  toolbar.setAttribute("aria-label", msg("text-formatting"));
   // Scratch ends text editing on document mousedown outside the canvas and textarea.
   toolbar.addEventListener("mousedown", (event) => event.stopPropagation());
   toolbar.addEventListener("keydown", (event) => {
@@ -89,6 +89,7 @@ export default async function ({ addon, msg }) {
   const label = document.createElement("span");
   label.textContent = msg("line-spacing");
   const value = document.createElement("span");
+  const formatPercent = new Intl.NumberFormat(msg.locale, { style: "percent" });
   const range = Object.assign(document.createElement("input"), { type: "range", min: "50", max: "250" });
   range.setAttribute("aria-label", msg("line-spacing"));
   popup.append(label, value, range);
@@ -142,13 +143,13 @@ export default async function ({ addon, msg }) {
   }
 
   function showSpacing(percent) {
-    value.textContent = msg("spacing-percent", { value: percent });
+    value.textContent = formatPercent.format(percent / 100);
     range.setAttribute("aria-valuetext", value.textContent);
   }
 
   function syncExportStatus() {
     if (fontPreview) return;
-    const message = usesExportFallback(getText()) ? msg("font-export-fallback") : "";
+    const message = usesExportFallback(getText()) ? msg("font-export-fallback", { font: "Sans Serif" }) : "";
     if (exportStatus.textContent !== message) exportStatus.textContent = message;
   }
 

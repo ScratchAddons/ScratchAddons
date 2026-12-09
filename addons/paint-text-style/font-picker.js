@@ -7,6 +7,7 @@ import {
   menuName,
   prepareFont,
   scratchFamilies,
+  scratchFontFor,
   styleLabelFor,
 } from "./google-fonts.js";
 import { findFontResults } from "./font-search.js";
@@ -15,7 +16,6 @@ import { fontTags } from "./font-tags.mjs";
 const resultLimit = 36;
 const preferencesKey = "sa-paint-text-style-fonts";
 const defaultSuggestions = ["Titan One", "Delicious Handrawn", "Silkscreen"];
-const scratchNames = new Set(scratchFamilies.flatMap((family) => [family.name, family.defaultFace.name]));
 const hoverDelay = 450;
 const menuDelay = 220;
 const menuConcurrency = 3;
@@ -192,11 +192,15 @@ export default function createFontPicker({
   function updateLabel() {
     const font = selection && !selection.error ? selection.font : current;
     const name = font?.family.name || msg("font-families");
-    const italic = font?.style.endsWith("italic") ? ` · ${msg("font-italic")}` : "";
-    triggerName.textContent = name + italic;
+    triggerName.textContent = font?.style.endsWith("italic")
+      ? msg("font-name-with-style", { font: name, style: msg("font-italic") })
+      : name;
     triggerName.style.fontFamily =
       font && fontLoaded(font) ? (font.family.native ? font.name : JSON.stringify(font.name)) : "";
-    trigger.title = font && font.style !== "regular" ? `${name} · ${styleLabelFor(font, msg)}` : name;
+    trigger.title =
+      font && font.style !== "regular"
+        ? msg("font-name-with-style", { font: name, style: styleLabelFor(font, msg) })
+        : name;
     trigger.setAttribute("aria-label", msg("font-current", { font: triggerName.textContent }));
     updateWeight(font);
   }
@@ -639,7 +643,7 @@ export default function createFontPicker({
     renderResults();
     positionPopup();
     search.focus();
-    if ([...personalFontNames()].some((name) => name && !scratchNames.has(name))) requestCatalogue();
+    if ([...personalFontNames()].some((name) => name && !scratchFontFor(name))) requestCatalogue();
   });
   element.addEventListener("focusout", (event) => {
     if (event.relatedTarget && !element.contains(event.relatedTarget) && !applySelection()) search.focus();
@@ -861,7 +865,7 @@ export default function createFontPicker({
       text = nextText;
       trigger.disabled = !tool;
       const name = getCurrentFont();
-      current = fontFor(name) || scratchFamilies.find(({ defaultFace }) => defaultFace.name === name)?.defaultFace;
+      current = fontFor(name) || scratchFontFor(name);
       updateLabel();
     },
   };

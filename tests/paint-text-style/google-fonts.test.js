@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { fontFor, prepareFont } from "../../addons/paint-text-style/google-fonts.js";
+import { fontFor, prepareFont, scratchFontFor } from "../../addons/paint-text-style/google-fonts.js";
 import { getFontOutline, loadOutlineFont } from "../../libraries/common/cs/font-outlines.js";
 
 vi.mock("../../libraries/common/cs/font-outlines.js", () => ({
@@ -24,6 +24,14 @@ beforeEach(() => {
 });
 
 afterEach(() => vi.unstubAllGlobals());
+
+test("recognizes the current and legacy Scratch Japanese font names", () => {
+  const current =
+    '"ヒラギノ角ゴ Pro W3", "Hiragino Kaku Gothic Pro", Osaka, "メイリオ", Meiryo, "ＭＳ Ｐゴシック", "MS PGothic"';
+  const legacy = current.replace(", Meiryo", "");
+  expect(scratchFontFor(current).family.name).toBe("日本語");
+  expect(scratchFontFor(legacy)).toBe(scratchFontFor(current));
+});
 
 test("checking a family uses Regular and checking a legacy Bold toggle uses the bold file", async () => {
   const font = fontFor("Atkinson Hyperlegible");

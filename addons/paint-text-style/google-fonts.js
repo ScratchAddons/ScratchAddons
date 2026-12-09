@@ -62,6 +62,10 @@ function registerFace(family, style, file) {
   return font;
 }
 
+const japaneseFont =
+  '"ヒラギノ角ゴ Pro W3", "Hiragino Kaku Gothic Pro", Osaka, "メイリオ", Meiryo, "ＭＳ Ｐゴシック", "MS PGothic"';
+const legacyJapaneseFont = japaneseFont.replace(", Meiryo", "");
+
 export const scratchFamilies = [
   ["Sans Serif", "Sans Serif", { "sans-serif": 100 }],
   ["Serif", "Serif", { serif: 100 }],
@@ -70,13 +74,20 @@ export const scratchFamilies = [
   ["Curly", "Curly", { playful: 100 }],
   ["Pixel", "Pixel", { pixel: 100 }],
   ['"Microsoft YaHei", "微软雅黑", STXihei, "华文细黑"', "中文"],
-  ['"ヒラギノ角ゴ Pro W3", "Hiragino Kaku Gothic Pro", Osaka, "メイリオ", "ＭＳ Ｐゴシック", "MS PGothic"', "日本語"],
+  [japaneseFont, "日本語"],
   ["Malgun Gothic", "한국어"],
 ].map(([name, label = name, tags = {}]) => {
   const family = { name: label, native: true, tags };
   family.defaultFace = { name, family, style: "regular" };
   return family;
 });
+
+export function scratchFontFor(name) {
+  // Scratch added Meiryo to the Japanese stack. Older costumes can still have the previous name.
+  const fontName = name === legacyJapaneseFont ? japaneseFont : name;
+  return scratchFamilies.find(({ name, defaultFace }) => name === fontName || defaultFace.name === fontName)
+    ?.defaultFace;
+}
 
 export function loadCatalogue() {
   catalogue ??= import("./font-catalogue-data.js")
