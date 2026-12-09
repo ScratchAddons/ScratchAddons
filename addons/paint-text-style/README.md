@@ -4,7 +4,7 @@ The addon extends Scratch's vector Text tool. The font picker previews a face on
 
 ## Saving and reopening
 
-Google Fonts text remains editable in the costume editor. The costume SVG contains vector outlines and the text and style information needed to restore the text. If a face can't be loaded when reopening, the outline stays intact. If a loaded font can't outline the text, the toolbar warns that Scratch will save it in Sans Serif. The SVG also keeps the original face information in this case.
+Google Fonts text remains editable in the costume editor. The costume SVG contains vector outlines and the text and style information needed to restore the text. The outline stays intact if a face can't be loaded, the individual letters have been reshaped, or a visible stroke can't be reproduced as editable text. If a loaded font can't outline the text, the toolbar warns that Scratch will save it in Sans Serif. The SVG also keeps the original face information in this case.
 
 ## Font data
 

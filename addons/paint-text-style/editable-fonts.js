@@ -6,6 +6,17 @@ const undoPrefix = "scratch-paint/undo/";
 const svgFontAttributes = new Set(["font-family", "font-size", "font-weight", "text-anchor", "xml:space"]);
 const costumeFonts = new WeakMap();
 
+// A solid, scaling stroke can be carried between coordinate spaces when the transform scales both axes equally.
+function uniformStrokeScale(item, matrix) {
+  if (!matrix || !item.strokeScaling || item.fillColor?.gradient || item.strokeColor?.gradient) return 0;
+  const { a, b, c, d } = matrix;
+  const xSquared = a * a + b * b;
+  const ySquared = c * c + d * d;
+  const tolerance = Math.max(xSquared, ySquared) * 0.0001;
+  if (Math.abs(xSquared - ySquared) > tolerance || Math.abs(a * c + b * d) > tolerance) return 0;
+  return Math.sqrt((xSquared + ySquared) / 2);
+}
+
 export function hasSavedFont(item) {
   return !!item.data[metadataKey];
 }
@@ -188,11 +199,12 @@ export default function hookEditableFonts({ addon, paper, clearPreview }) {
           justification,
           fontWeight,
         };
-        exports.set(node, { data, pathData });
+        const strokeScale = pathData && item.hasStroke() ? uniformStrokeScale(item, item.matrix) : 0;
+        exports.set(node, { data, pathData, strokeScale, item });
         return node;
       },
     });
-    for (const [node, { data, pathData }] of exports) {
+    for (const [node, { data, pathData, strokeScale, item }] of exports) {
       const paperData = JSON.parse(node.getAttribute("data-paper-data") || "{}");
       const metadata = JSON.stringify({ ...paperData, [metadataKey]: data });
       if (pathData) {
@@ -200,7 +212,19 @@ export default function hookEditableFonts({ addon, paper, clearPreview }) {
         for (const { name, value } of node.attributes) {
           if (!svgFontAttributes.has(name)) shape.setAttribute(name, value);
         }
-        shape.setAttribute("d", pathData);
+        if (strokeScale) {
+          // Scratch flattens SVG path transforms on import without scaling the stroke.
+          const outline = new paper.CompoundPath({ insert: false, pathData });
+          shape.setAttribute("d", outline.getPathData(item.matrix, options.precision));
+          shape.removeAttribute("transform");
+          shape.setAttribute("stroke-width", item.strokeWidth * strokeScale);
+          if (item.dashArray.length) {
+            shape.setAttribute("stroke-dasharray", item.dashArray.map((value) => value * strokeScale).join(","));
+          }
+          if (item.dashOffset) shape.setAttribute("stroke-dashoffset", item.dashOffset * strokeScale);
+        } else {
+          shape.setAttribute("d", pathData);
+        }
         shape.setAttribute("data-paper-data", metadata);
         node.replaceWith(shape);
       } else {
@@ -250,10 +274,19 @@ export default function hookEditableFonts({ addon, paper, clearPreview }) {
           const matrix = recoverTextMatrix(paper, item, getOutline(font, data));
           if (!matrix) return;
 
+          const hasStroke = item.hasStroke();
+          const strokeScale = hasStroke ? uniformStrokeScale(item, item.matrix.inverted()?.append(matrix)) : 0;
+          // Keep outlines whose stroke cannot be represented by a single text stroke width.
+          if (hasStroke && !strokeScale) return;
+
           const text = new paper.PointText({ insert: false, content: data.content });
           text.style = item.style;
           // Scratch includes text stroke width in the SVG bounds even when the stroke has no color.
-          if (!text.hasStroke()) text.strokeWidth = 0;
+          text.strokeWidth = hasStroke ? item.strokeWidth / strokeScale : 0;
+          if (hasStroke) {
+            text.dashArray = item.dashArray.map((value) => value / strokeScale);
+            text.dashOffset = item.dashOffset / strokeScale;
+          }
           text.fontFamily = font.name;
           text.fontWeight = weight;
           text.fontSize = data.fontSize;
