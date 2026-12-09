@@ -1,6 +1,6 @@
 {
   "name": "Boolean shape operations",
-  "description": "Adds shape operations to the vector costume editor: Unite, Subtract, Intersect, Combine/Release, and Expand.",
+  "description": "Adds shape operations to the vector costume editor: Unite, Subtract, Intersect, Combine/Release, Offset, Sticker border, and Outline Stroke.",
   "info": [
     {
       "type": "info",
@@ -9,7 +9,7 @@
     },
     {
       "type": "info",
-      "text": "\"Subtract\" uses the front shape to cut a hole through every selected shape below it. Hold Shift to cut only the back shape, or Alt (Option on macOS) to keep the cutter.",
+      "text": "Cut with the front shape, including its outline. Hold Shift to cut only the back shape, or Alt (Option on Mac) to keep the cutters.",
       "id": "infoSubtract"
     },
     {
@@ -24,8 +24,8 @@
     },
     {
       "type": "info",
-      "text": "\"Expand\" grows each selected shape outward by half its outline width, moving the fill edge to where the outer edge of the outline was.",
-      "id": "infoExpand"
+      "text": "\"Offset\" grows or shrinks edges. Choose \"Sticker border\" to add a coloured backing. Adjust the preview and close the panel to apply. In the Outline colour picker, \"Outline Stroke\" turns a solid outline into an editable filled shape.",
+      "id": "infoOffset"
     },
     {
       "type": "info",
@@ -47,7 +47,7 @@
   "tags": ["editor", "costumeEditor"],
   "versionAdded": "1.46.0",
   "enabledByDefault": false,
-  "libraries": ["scratch-paint"],
+  "libraries": ["scratch-paint", "paper-vector-offset", "clipper2-ts"],
   "userscripts": [
     {
       "url": "userscript.js",
@@ -55,6 +55,7 @@
       "runAtComplete": false
     }
   ],
+  "userstyles": [{ "url": "offset-panel.css", "matches": ["projects"] }],
   "dynamicEnable": true,
   "dynamicDisable": true
 }
