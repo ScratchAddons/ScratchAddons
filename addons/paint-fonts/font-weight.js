@@ -2,23 +2,23 @@ import { prepareFont, styleLabelFor, weightLabelFor } from "./google-fonts.js";
 
 export default function createFontWeightControl({ msg, button, getText, getTool, applyFont, applyBold, beforeClick }) {
   const element = document.createElement("div");
-  element.className = "sa-text-style-weight";
+  element.className = "sa-paint-fonts-weight";
   const boldIcon = button.firstElementChild;
   const label = Object.assign(document.createElement("span"), {
-    className: "sa-text-style-weight-label",
+    className: "sa-paint-fonts-weight-label",
     hidden: true,
   });
   const caret = Object.assign(document.createElement("img"), { alt: "", draggable: false, hidden: true });
   button.append(label, caret);
   const popup = document.createElement("div");
-  popup.className = "sa-text-style-popup sa-text-style-weight-popup";
+  popup.className = "sa-paint-fonts-popup sa-paint-fonts-weight-popup";
   popup.hidden = true;
   const menu = document.createElement("div");
-  menu.id = "sa-text-style-weight-menu";
+  menu.id = "sa-paint-fonts-weight-menu";
   menu.setAttribute("role", "menu");
   menu.setAttribute("aria-label", msg("font-weight"));
   const status = document.createElement("div");
-  status.className = "sa-text-style-weight-status";
+  status.className = "sa-paint-fonts-weight-status";
   status.setAttribute("role", "status");
   popup.append(menu, status);
   element.append(button, popup);
@@ -154,7 +154,7 @@ export default function createFontWeightControl({ msg, button, getText, getTool,
       label.hidden = !hasMenu;
       if (hasMenu) label.textContent = weightLabelFor(font, msg);
       caret.hidden = !hasMenu;
-      button.classList.toggle("sa-text-style-weight-trigger", hasMenu);
+      button.classList.toggle("sa-paint-fonts-weight-trigger", hasMenu);
       const enabled = hasMenu || !font || font.bold || boldVariant;
       button.disabled = !text || !enabled;
       button.title = hasMenu

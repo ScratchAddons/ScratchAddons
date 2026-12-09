@@ -1,21 +1,21 @@
-.sa-text-style-font-group {
-  --sa-text-style-border: var(--editorDarkMode-border, #e9eef2);
+.sa-paint-fonts-font-group {
+  --sa-paint-fonts-border: var(--editorDarkMode-border, #e9eef2);
   /* Scratch uses a darker outline for the joined toolbar buttons. */
-  --sa-text-style-toolbar-border: var(--editorDarkMode-border, #d9d9d9);
+  --sa-paint-fonts-toolbar-border: var(--editorDarkMode-border, #d9d9d9);
 }
 
-.sa-text-style-font-group [class*="font-dropdown_font-dropdown_"] {
+.sa-paint-fonts-font-group [class*="font-dropdown_font-dropdown_"] {
   display: none;
 }
 
 /* Keep the Text controls within the costume pane when the stage leaves less room. */
-[class*="paint-editor_mod-mode-tools_"]:has(.sa-text-style-font-group),
-[class*="mode-tools_mode-tools_"]:has(> .sa-text-style-font-group),
-.sa-text-style-font-group {
+[class*="paint-editor_mod-mode-tools_"]:has(.sa-paint-fonts-font-group),
+[class*="mode-tools_mode-tools_"]:has(> .sa-paint-fonts-font-group),
+.sa-paint-fonts-font-group {
   min-inline-size: 0;
 }
 
-.sa-text-style {
+.sa-paint-fonts {
   display: inline-flex;
   flex-wrap: wrap;
   min-inline-size: 0;
@@ -23,28 +23,28 @@
   color: var(--editorDarkMode-accent-text, #575e75);
 }
 
-.sa-text-style-segment {
+.sa-paint-fonts-segment {
   display: flex;
   flex: none;
   position: relative;
   height: 2rem;
-  border: 1px solid var(--sa-text-style-toolbar-border);
+  border: 1px solid var(--sa-paint-fonts-toolbar-border);
   border-radius: 5px;
   box-sizing: border-box;
   background: var(--editorDarkMode-accent, white);
 }
 
-.sa-text-style-export-status {
+.sa-paint-fonts-export-status {
   flex: 1 0 100%;
   min-inline-size: 0;
   font-size: 0.75rem;
 }
 
-.sa-text-style-export-status:empty {
+.sa-paint-fonts-export-status:empty {
   position: absolute;
 }
 
-.sa-text-style-control {
+.sa-paint-fonts-control {
   position: relative;
   display: flex;
   align-items: center;
@@ -59,97 +59,97 @@
   cursor: pointer;
 }
 
-.sa-text-style-alignment .sa-text-style-control + .sa-text-style-control {
-  border-inline-start: 1px solid var(--sa-text-style-toolbar-border);
+.sa-paint-fonts-alignment .sa-paint-fonts-control + .sa-paint-fonts-control {
+  border-inline-start: 1px solid var(--sa-paint-fonts-toolbar-border);
 }
 
-.sa-text-style-alignment .sa-text-style-control:first-child {
+.sa-paint-fonts-alignment .sa-paint-fonts-control:first-child {
   border-start-start-radius: 4px;
   border-end-start-radius: 4px;
 }
 
-.sa-text-style-alignment .sa-text-style-control:last-child,
-.sa-text-style-weight > .sa-text-style-control {
+.sa-paint-fonts-alignment .sa-paint-fonts-control:last-child,
+.sa-paint-fonts-weight > .sa-paint-fonts-control {
   border-start-end-radius: 4px;
   border-end-end-radius: 4px;
 }
 
-.sa-text-style summary {
+.sa-paint-fonts summary {
   gap: 0.2rem;
   border-radius: 4px;
   list-style: none;
 }
 
-.sa-text-style summary::-webkit-details-marker {
+.sa-paint-fonts summary::-webkit-details-marker {
   display: none;
 }
 
-.sa-text-style .sa-text-style-caret {
+.sa-paint-fonts .sa-paint-fonts-caret {
   flex: none;
   margin: 0;
   padding: 0;
 }
 
-.sa-text-style :is(details[open] > summary, .sa-text-style-control[aria-expanded="true"]) .sa-text-style-caret {
+.sa-paint-fonts :is(details[open] > summary, .sa-paint-fonts-control[aria-expanded="true"]) .sa-paint-fonts-caret {
   transform: rotate(180deg);
 }
 
-.sa-text-style button.sa-text-style-control:hover:not(:disabled, [aria-pressed="true"]),
-.sa-text-style details:not([open]) > summary:hover:not([aria-disabled="true"]) {
+.sa-paint-fonts button.sa-paint-fonts-control:hover:not(:disabled, [aria-pressed="true"]),
+.sa-paint-fonts details:not([open]) > summary:hover:not([aria-disabled="true"]) {
   background: var(--editorDarkMode-accent-divider, hsla(0, 0%, 0%, 0.08));
 }
 
-.sa-text-style details[open] > summary {
-  background: var(--sa-text-style-border);
+.sa-paint-fonts details[open] > summary {
+  background: var(--sa-paint-fonts-border);
 }
 
-.sa-text-style-control[aria-pressed="true"] {
+.sa-paint-fonts-control[aria-pressed="true"] {
   background: var(--editorDarkMode-primary, #855cd6);
   color: var(--editorDarkMode-primary-text, white);
 }
 
-.sa-text-style-control:focus-visible {
+.sa-paint-fonts-control:focus-visible {
   z-index: 1;
   outline: 2px solid var(--editorDarkMode-primary, #855cd6);
   outline-offset: 1px;
 }
 
-.sa-text-style-control:disabled,
-.sa-text-style-control[aria-disabled="true"] {
+.sa-paint-fonts-control:disabled,
+.sa-paint-fonts-control[aria-disabled="true"] {
   opacity: 0.4;
   cursor: default;
 }
 
-.sa-text-style-icon {
+.sa-paint-fonts-icon {
   display: block;
   width: 1.25rem;
   height: 1.25rem;
   background: currentColor;
-  mask: var(--sa-text-style-icon) center / contain no-repeat;
+  mask: var(--sa-paint-fonts-icon) center / contain no-repeat;
 }
 
-.sa-text-style-bold {
-  --sa-text-style-icon: url("icons/bold.svg");
+.sa-paint-fonts-bold {
+  --sa-paint-fonts-icon: url("icons/bold.svg");
 }
 
-.sa-text-style-left,
-.sa-text-style-right {
-  --sa-text-style-icon: url("icons/left.svg");
+.sa-paint-fonts-left,
+.sa-paint-fonts-right {
+  --sa-paint-fonts-icon: url("icons/left.svg");
 }
 
-.sa-text-style-right {
+.sa-paint-fonts-right {
   transform: scaleX(-1);
 }
 
-.sa-text-style-center {
-  --sa-text-style-icon: url("icons/center.svg");
+.sa-paint-fonts-center {
+  --sa-paint-fonts-icon: url("icons/center.svg");
 }
 
-.sa-text-style-spacing {
-  --sa-text-style-icon: url("icons/spacing.svg");
+.sa-paint-fonts-spacing {
+  --sa-paint-fonts-icon: url("icons/spacing.svg");
 }
 
-.sa-text-style-popup {
+.sa-paint-fonts-popup {
   position: absolute;
   z-index: 2;
   inset-block-start: calc(100% + 4px);
@@ -160,7 +160,7 @@
   width: max-content;
   min-width: 10rem;
   padding: 0.75rem;
-  border: 1px solid var(--sa-text-style-border);
+  border: 1px solid var(--sa-paint-fonts-border);
   border-radius: 5px;
   box-shadow: 0 3px 8px hsla(0, 0%, 0%, 0.15);
   background: var(--editorDarkMode-input, white);
@@ -168,48 +168,48 @@
   font-size: 0.75rem;
 }
 
-.sa-text-style-popup input {
+.sa-paint-fonts-popup input {
   grid-column: 1 / -1;
   width: 100%;
   margin: 0;
   accent-color: var(--editorDarkMode-primary, #855cd6);
 }
 
-.sa-text-style-weight {
+.sa-paint-fonts-weight {
   position: relative;
   height: 100%;
 }
 
-.sa-text-style-weight [hidden],
-.sa-text-style-weight-status:empty {
+.sa-paint-fonts-weight [hidden],
+.sa-paint-fonts-weight-status:empty {
   display: none;
 }
 
-.sa-text-style-weight-trigger {
+.sa-paint-fonts-weight-trigger {
   justify-content: space-between;
   inline-size: 5.5rem;
   gap: 0.25rem;
   padding-inline: 0.45rem;
 }
 
-.sa-text-style-weight-label {
+.sa-paint-fonts-weight-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.sa-text-style-weight-trigger[aria-expanded="true"] {
+.sa-paint-fonts-weight-trigger[aria-expanded="true"] {
   background: var(--editorDarkMode-accent-divider, #f0ebfc);
 }
 
-.sa-text-style-weight-popup {
+.sa-paint-fonts-weight-popup {
   display: block;
   min-width: 9.5rem;
   padding: 0.25rem;
 }
 
-.sa-text-style-weight-popup button {
+.sa-paint-fonts-weight-popup button {
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -225,16 +225,16 @@
   cursor: pointer;
 }
 
-.sa-text-style-weight-popup button:not([aria-checked="true"]):is(:hover, :focus-visible) {
+.sa-paint-fonts-weight-popup button:not([aria-checked="true"]):is(:hover, :focus-visible) {
   background: var(--editorDarkMode-accent-divider, #f0ebfc);
 }
 
-.sa-text-style-weight-popup button[aria-checked="true"] {
+.sa-paint-fonts-weight-popup button[aria-checked="true"] {
   background: var(--editorDarkMode-primary, #855cd6);
   color: var(--editorDarkMode-primary-text, white);
 }
 
-.sa-text-style-weight-popup button::before {
+.sa-paint-fonts-weight-popup button::before {
   box-sizing: border-box;
   width: 0.65rem;
   height: 0.4rem;
@@ -245,11 +245,11 @@
   content: "";
 }
 
-.sa-text-style-weight-popup button[aria-checked="true"]::before {
+.sa-paint-fonts-weight-popup button[aria-checked="true"]::before {
   visibility: visible;
 }
 
-.sa-text-style-weight-status {
+.sa-paint-fonts-weight-status {
   max-width: 12rem;
   padding: 0.3rem 0.45rem;
 }
@@ -257,7 +257,7 @@
 .sa-font-picker {
   position: relative;
   height: 100%;
-  border-inline-end: 1px solid var(--sa-text-style-toolbar-border);
+  border-inline-end: 1px solid var(--sa-paint-fonts-toolbar-border);
 }
 
 .sa-font-trigger {
@@ -291,7 +291,7 @@
   box-sizing: border-box;
   inline-size: min(20rem, calc(100vw - 1rem));
   block-size: min(var(--sa-font-height, 22rem), calc(100dvh - 1rem));
-  border: 1px solid var(--sa-text-style-border);
+  border: 1px solid var(--sa-paint-fonts-border);
   border-radius: 6px;
   box-shadow: 0 4px 14px hsla(0, 0%, 0%, 0.16);
   background: var(--editorDarkMode-input, white);
@@ -366,7 +366,7 @@
   min-width: 0;
   margin: 0;
   padding: 0.45rem 0.5rem;
-  border: 1px solid var(--sa-text-style-border);
+  border: 1px solid var(--sa-paint-fonts-border);
   border-radius: 4px;
 }
 
@@ -444,7 +444,7 @@
 
 .sa-font-search-row .sa-font-browse {
   flex: none;
-  border: 1px solid var(--sa-text-style-border);
+  border: 1px solid var(--sa-paint-fonts-border);
 }
 
 .sa-font-filters .sa-font-tag[aria-pressed="true"],
@@ -456,7 +456,7 @@
 .sa-font-result-pane {
   min-width: 0;
   min-height: 0;
-  border-block-start: 1px solid var(--sa-text-style-border);
+  border-block-start: 1px solid var(--sa-paint-fonts-border);
   overflow-y: auto;
   scrollbar-width: thin;
 }
@@ -536,7 +536,7 @@
   block-size: 3.25rem;
   overflow: hidden;
   padding: 0.3rem var(--sa-font-inset);
-  border-block-start: 1px solid var(--sa-text-style-border);
+  border-block-start: 1px solid var(--sa-paint-fonts-border);
   background: var(--editorDarkMode-page, #e5f0ff);
   color: var(--editorDarkMode-page-text, #575e75);
 }
@@ -673,7 +673,7 @@
   inline-size: 6.25rem;
   min-width: 0;
   padding-inline: 0.35rem;
-  border: 1px solid var(--sa-text-style-border);
+  border: 1px solid var(--sa-paint-fonts-border);
   border-radius: 4px;
   color: var(--editorDarkMode-input-text, #575e75);
   text-overflow: ellipsis;

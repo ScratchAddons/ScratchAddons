@@ -1,8 +1,8 @@
 import { expect, test, vi } from "vitest";
-import hookEditableFonts, { clearSavedFont, hasSavedFont } from "../../addons/paint-text-style/editable-fonts.js";
-import { loadFont, savedFont } from "../../addons/paint-text-style/google-fonts.js";
+import hookEditableFonts, { clearSavedFont, hasSavedFont } from "../../addons/paint-fonts/editable-fonts.js";
+import { loadFont, savedFont } from "../../addons/paint-fonts/google-fonts.js";
 
-vi.mock("../../addons/paint-text-style/google-fonts.js", () => ({
+vi.mock("../../addons/paint-fonts/google-fonts.js", () => ({
   fontFor: vi.fn(),
   getOutline: vi.fn(),
   loadFont: vi.fn(),

@@ -5,7 +5,7 @@ import { fontFor, isBold } from "./google-fonts.js";
 import hookEditableFonts, { clearSavedFont, hasSavedFont, projectFontNames } from "./editable-fonts.js";
 const fontDropdownSelector = '[class*="font-dropdown_font-dropdown_"]';
 const caretClassPrefix = "dropdown_dropdown-icon_";
-const fontGroupClass = "sa-text-style-font-group";
+const fontGroupClass = "sa-paint-fonts-font-group";
 
 const isVectorTextEditor = (state) =>
   state?.scratchPaint?.mode === "TEXT" &&
@@ -19,7 +19,7 @@ export default async function ({ addon, msg }) {
   const usesExportFallback = hookEditableFonts({ addon, paper, clearPreview: clearFontPreview });
 
   const toolbar = document.createElement("div");
-  toolbar.className = "sa-text-style";
+  toolbar.className = "sa-paint-fonts";
   toolbar.setAttribute("role", "group");
   toolbar.setAttribute("aria-label", msg("text-formatting"));
   // Scratch ends text editing on document mousedown outside the canvas and textarea.
@@ -33,11 +33,11 @@ export default async function ({ addon, msg }) {
   });
 
   const addIcon = (control, name, label) => {
-    control.className = "sa-text-style-control";
+    control.className = "sa-paint-fonts-control";
     control.title = label;
     control.setAttribute("aria-label", label);
     const icon = document.createElement("span");
-    icon.className = `sa-text-style-icon sa-text-style-${name}`;
+    icon.className = `sa-paint-fonts-icon sa-paint-fonts-${name}`;
     icon.setAttribute("aria-hidden", "true");
     control.appendChild(icon);
   };
@@ -52,9 +52,9 @@ export default async function ({ addon, msg }) {
   };
   const bold = createIconButton("bold");
   const fontControls = document.createElement("div");
-  fontControls.className = "sa-text-style-segment";
+  fontControls.className = "sa-paint-fonts-segment";
   const alignment = document.createElement("div");
-  alignment.className = "sa-text-style-segment sa-text-style-alignment";
+  alignment.className = "sa-paint-fonts-segment sa-paint-fonts-alignment";
   alignment.setAttribute("role", "group");
   alignment.setAttribute("aria-label", msg("alignment"));
   const alignButtons = ["left", "center", "right"].map((justification) => {
@@ -74,18 +74,18 @@ export default async function ({ addon, msg }) {
   });
 
   const spacing = document.createElement("details");
-  spacing.className = "sa-text-style-segment";
+  spacing.className = "sa-paint-fonts-segment";
   let spacingPreview = null;
   const summary = document.createElement("summary");
   addIcon(summary, "spacing", msg("line-spacing"));
   const caret = document.createElement("img");
   caret.alt = "";
   caret.draggable = false;
-  caret.className = "sa-text-style-caret";
+  caret.className = "sa-paint-fonts-caret";
   summary.appendChild(caret);
 
   const popup = document.createElement("label");
-  popup.className = "sa-text-style-popup";
+  popup.className = "sa-paint-fonts-popup";
   const label = document.createElement("span");
   label.textContent = msg("line-spacing");
   const value = document.createElement("span");
@@ -119,7 +119,7 @@ export default async function ({ addon, msg }) {
   });
   fontControls.append(fontPicker.element, fontWeight.element);
   const exportStatus = document.createElement("div");
-  exportStatus.className = "sa-text-style-export-status";
+  exportStatus.className = "sa-paint-fonts-export-status";
   exportStatus.setAttribute("role", "status");
   toolbar.append(fontControls, alignment, spacing, exportStatus);
 
@@ -366,7 +366,7 @@ export default async function ({ addon, msg }) {
           // Reuse Scratch's image and base class so editor themes recolor both carets together.
           const iconClass = [...fontCaret.classList].find((name) => name.startsWith(caretClassPrefix));
           for (const image of [caret, fontPicker.caret, fontWeight.caret]) {
-            image.className = `sa-text-style-caret ${iconClass}`;
+            image.className = `sa-paint-fonts-caret ${iconClass}`;
             image.src = fontCaret.src;
           }
         }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { findFontResults } from "../../addons/paint-text-style/font-search.js";
+import { findFontResults } from "../../addons/paint-fonts/font-search.js";
 
 const options = {
   selectedTags: [],

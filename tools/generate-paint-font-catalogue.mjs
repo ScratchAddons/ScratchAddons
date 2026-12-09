@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { log } from "node:console";
 import { URL } from "node:url";
-import { getFontTags } from "../addons/paint-text-style/font-tags.mjs";
+import { getFontTags } from "../addons/paint-fonts/font-tags.mjs";
 
 // Expo's font directory is a snapshot of the Google Fonts Developer API response.
 // Pin the snapshot so builds never need an API key or an unversioned dataset.
@@ -66,7 +66,7 @@ const header =
   `/*\n${(await license.text()).trim()}\n*/\n`;
 const data = rows.map((row) => "  " + JSON.stringify(row)).join(",\n");
 await writeFile(
-  new URL("../addons/paint-text-style/font-catalogue-data.js", import.meta.url),
+  new URL("../addons/paint-fonts/font-catalogue-data.js", import.meta.url),
   header + "// prettier-ignore\nexport default [\n" + data + "\n];\n"
 );
 log(`Wrote ${rows.length} font families with ${rows.filter(([, , menu]) => menu).length} menu subsets.`);

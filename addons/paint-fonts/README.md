@@ -14,17 +14,17 @@ Use the toolbar to set the font and weight, align lines left, centre, or right, 
 
 The toolbar offers **Bold** or a weight menu, depending on the font. Use the **Font style** menu at the bottom of the picker for available italic faces.
 
-![The costume Text tool with Montserrat Semibold, centre alignment, and the line-spacing slider set to 145%.](../../.github/docs/paint-text-style/formatting.png)
+![The costume Text tool with Montserrat Semibold, centre alignment, and the line-spacing slider set to 145%.](../../.github/docs/paint-fonts/formatting.png)
 
 ## Find and preview fonts
 
 Open the font dropdown for **Your fonts** and **Scratch fonts**. Your list includes fonts you've starred or used recently, as well as fonts used in the current project. Search filters the list shown. Select **Browse** to search the full Google Fonts catalogue with the same search text.
 
-![The quick font list showing a starred font, a recent font, and Scratch's built-in fonts.](../../.github/docs/paint-text-style/quick-list.png)
+![The quick font list showing a starred font, a recent font, and Scratch's built-in fonts.](../../.github/docs/paint-fonts/quick-list.png)
 
 In **Browse**, select tags to narrow the results. Pause over a font to preview it on the canvas. Moving away from the row returns to your selection. Click a row to select it, then click outside the picker or double-click the row to apply it. Press **Escape** to close the picker and return to the previously applied font.
 
-![The font picker filtered by Chunky and Playful, with Cherry Bomb One previewed on the costume.](../../.github/docs/paint-text-style/browse-tags.png)
+![The font picker filtered by Chunky and Playful, with Cherry Bomb One previewed on the costume.](../../.github/docs/paint-fonts/browse-tags.png)
 
 - In the search field, use **Up** and **Down** to move through results and **Enter** to select a font.
 - Use the star beside a font or in the preview panel to add or remove it from your favourites. Use the **×** on a recent row to remove it from your recent list.
@@ -53,7 +53,7 @@ Run the addon and OpenType.js regression tests together from the root of a clean
 
 ```sh
 npm install --prefix . --no-save --package-lock=false vitest@4.1.8 jsdom@25.0.1
-npx --prefix . vitest run tests/paint-text-style
+npx --prefix . vitest run tests/paint-fonts
 ```
 
 For browser testing, use a disposable vector costume with two lines of text:

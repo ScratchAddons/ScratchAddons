@@ -14,6 +14,7 @@ import { findFontResults } from "./font-search.js";
 import { fontTags } from "./font-tags.mjs";
 
 const resultLimit = 36;
+// Preserve font picker preferences created by earlier builds.
 const preferencesKey = "sa-paint-text-style-fonts";
 const defaultSuggestions = ["Titan One", "Delicious Handrawn", "Silkscreen"];
 const hoverDelay = 450;
@@ -58,7 +59,7 @@ export default function createFontPicker({
     Object.assign(document.createElement("button"), { type: "button", textContent: text, className });
   const element = document.createElement("div");
   element.className = "sa-font-picker";
-  const trigger = button("", "sa-text-style-control sa-font-trigger");
+  const trigger = button("", "sa-paint-fonts-control sa-font-trigger");
   trigger.setAttribute("aria-expanded", "false");
   trigger.setAttribute("aria-controls", "sa-font-popup");
   const triggerName = document.createElement("span");

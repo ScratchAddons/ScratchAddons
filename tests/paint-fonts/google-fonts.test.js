@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { fontFor, prepareFont, scratchFontFor } from "../../addons/paint-text-style/google-fonts.js";
+import { fontFor, prepareFont, scratchFontFor } from "../../addons/paint-fonts/google-fonts.js";
 import { getFontOutline, loadOutlineFont } from "../../libraries/common/cs/font-outlines.js";
 
 vi.mock("../../libraries/common/cs/font-outlines.js", () => ({

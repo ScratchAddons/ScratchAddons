@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import messages from "../../addons-l10n/en/paint-text-style.json";
-import createFontPicker from "../../addons/paint-text-style/font-picker.js";
-import { fontOutlineError, loadCatalogue, prepareFont } from "../../addons/paint-text-style/google-fonts.js";
+import messages from "../../addons-l10n/en/paint-fonts.json";
+import createFontPicker from "../../addons/paint-fonts/font-picker.js";
+import { fontOutlineError, loadCatalogue, prepareFont } from "../../addons/paint-fonts/google-fonts.js";
 import LocalizationProvider from "../../libraries/common/cs/l10n.js";
 
-vi.mock("../../addons/paint-text-style/google-fonts.js", async (importOriginal) => ({
+vi.mock("../../addons/paint-fonts/google-fonts.js", async (importOriginal) => ({
   ...(await importOriginal()),
   loadCatalogue: vi.fn(),
   prepareFont: vi.fn(),
@@ -135,10 +135,10 @@ test("the selected font and its style follow the translator's word order", async
   const l10n = new LocalizationProvider();
   l10n.messages = {
     ...messages,
-    "paint-text-style/font-name-with-style": "{style} ({font})",
-    "paint-text-style/font-italic": "Cursiva",
+    "paint-fonts/font-name-with-style": "{style} ({font})",
+    "paint-fonts/font-italic": "Cursiva",
   };
-  const { picker } = await chooseFont((key, values) => l10n.get(`paint-text-style/${key}`, values));
+  const { picker } = await chooseFont((key, values) => l10n.get(`paint-fonts/${key}`, values));
   const trigger = picker.element.querySelector(".sa-font-trigger");
   expect(trigger.textContent).toBe("Cursiva (Example Font)");
   expect(trigger.title).toBe("Cursiva (Example Font)");
@@ -152,7 +152,7 @@ test("Browse filters by Spooky and searches font names without hidden tags", asy
   ]);
   const l10n = new LocalizationProvider();
   l10n.messages = messages;
-  const { picker, popup } = openBrowse((key, values) => l10n.get(`paint-text-style/${key}`, values));
+  const { picker, popup } = openBrowse((key, values) => l10n.get(`paint-fonts/${key}`, values));
   const buttons = [...popup.querySelectorAll(".sa-font-tag")];
   const labels = buttons.map((button) => button.textContent);
   expect(labels).toContain("Spooky");

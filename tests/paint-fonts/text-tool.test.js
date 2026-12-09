@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { expect, test, vi } from "vitest";
-import hookTextTool, { setAlignment } from "../../addons/paint-text-style/text-tool.js";
+import hookTextTool, { setAlignment } from "../../addons/paint-fonts/text-tool.js";
 
 const leftByAlignment = { left: 0, center: -50, right: -100 };
 

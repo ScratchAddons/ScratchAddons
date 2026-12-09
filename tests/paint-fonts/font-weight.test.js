@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 
 import { afterEach, expect, test, vi } from "vitest";
-import { prepareFont } from "../../addons/paint-text-style/google-fonts.js";
-import createFontWeightControl from "../../addons/paint-text-style/font-weight.js";
+import { prepareFont } from "../../addons/paint-fonts/google-fonts.js";
+import createFontWeightControl from "../../addons/paint-fonts/font-weight.js";
 
-vi.mock("../../addons/paint-text-style/google-fonts.js", async (importOriginal) => ({
+vi.mock("../../addons/paint-fonts/google-fonts.js", async (importOriginal) => ({
   ...(await importOriginal()),
   prepareFont: vi.fn(),
 }));
@@ -37,7 +37,7 @@ test("one-click Bold shows a download error and retries on the next click", asyn
   });
   document.body.append(control.element);
   control.update(text, regular, false);
-  const popup = control.element.querySelector(".sa-text-style-weight-popup");
+  const popup = control.element.querySelector(".sa-paint-fonts-weight-popup");
   const status = popup.querySelector("[role=status]");
 
   button.click();
