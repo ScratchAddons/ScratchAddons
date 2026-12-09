@@ -1,0 +1,28 @@
+{
+  "name": "Costume fonts & text styles",
+  "description": "Set the weight, alignment, and line spacing of vector text. Use Google Fonts with editable text and portable outlines.",
+  "credits": [
+    {
+      "name": "griffpatch",
+      "link": "https://scratch.mit.edu/users/griffpatch/"
+    }
+  ],
+  "tags": ["editor", "costumeEditor"],
+  "versionAdded": "1.46.0",
+  "dynamicEnable": true,
+  "dynamicDisable": true,
+  "userscripts": [
+    {
+      "url": "userscript.js",
+      "matches": ["projects"]
+    }
+  ],
+  "userstyles": [
+    {
+      "url": "style.css",
+      "matches": ["projects"]
+    }
+  ],
+  "libraries": ["scratch-paint", "opentype.js"],
+  "enabledByDefault": false
+}

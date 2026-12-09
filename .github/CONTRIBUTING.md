@@ -44,6 +44,8 @@ If you're working on changes and something looks outdated, [sync your branch wit
 
 **Make sure you have thoroughly tested any changes you want to contribute.**
 
+Keep test suites and fixtures in a `tests/` directory. Name standalone test files `*.test.*`, `test_*.py`, or `*_test.py`. The release ZIP omits these paths.
+
 ### Opening a pull request
 
 1. **If you have something in mind, it's best if you create or find an issue first (see above). That way, we can discuss it before you start a pull request.**
