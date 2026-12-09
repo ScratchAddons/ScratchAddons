@@ -1,10 +1,10 @@
-# Fonts and text formatting in costume editor
+# Costume fonts & text styles
 
 Use Google Fonts and format editable text in Scratch's vector costume editor.
 
 ## Get started
 
-1. Enable **Fonts and text formatting in costume editor** in Scratch Addons settings.
+1. Enable **Costume fonts & text styles** in Scratch Addons settings.
 2. In Scratch, open **Costumes**, choose a vector costume, and select the **Text** tool.
 3. Click the canvas to add text, or double-click existing text to edit it.
 
