@@ -1,7 +1,11 @@
 {
   "name": "Forum search",
-  "description": "Adds a post search bar to the forums. Uses ScratchDB for information.",
+  "description": "Adds a post search bar to the forums. Uses Scrabase for information.",
   "credits": [
+    {
+      "name": "9gr",
+      "link": "https://scratch.mit.edu/users/9gr/"
+    },
     {
       "name": "DatOneLefty"
     },

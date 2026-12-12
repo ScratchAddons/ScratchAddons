@@ -73,17 +73,11 @@ function appendSearch(box, query, filter, page, term, msg) {
   box.appendChild(loading);
   window
     .fetch(
-      `https://scratchdb.lefty.one/search/indexes/forum_posts/search?attributesToSearchOn=content&hitsPerPage=50&q=${encodeURIComponent(
+      `https://scrabase.weredime.dev/scratchdb/search/indexes/forum_posts/search?attributesToSearchOn=content&hitsPerPage=50&q=${encodeURIComponent(
         query
       )}&filter=${encodeURIComponent(filter)}&page=${page + 1}${
         term === "newest" ? "&sort=id:desc" : term === "oldest" ? "&sort=id:asc" : ""
-      }`,
-      {
-        headers: {
-          // Note: the following token is well-known and public.
-          authorization: "Bearer 3396f61ef5b02abf801096be5f0b0ee620de304dd92fc6045aeb99539cd0bec4",
-        },
-      }
+      }`
     )
     .catch((err) => {
       box.removeChild(box.lastChild);
@@ -168,7 +162,7 @@ function appendSearch(box, query, filter, page, term, msg) {
           userPostButton.appendChild(document.createTextNode(msg("posts-here")));
           userPostButton.addEventListener("click", () => {
             document.getElementById("forum-search-input").value = "";
-            filterBar.value = `username = "${post.username}" AND (${filterBar.value})`;
+            filterBar.value = `username = "${post.username}" AND ${filterBar.value}`;
             triggerNewSearch(
               document.getElementById("forum-search-list"),
               document.getElementById("forum-search-input").value,
