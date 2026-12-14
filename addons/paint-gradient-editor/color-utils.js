@@ -18,8 +18,6 @@ export const parseColor = (c) => {
 // Normalise any CSS colour string to "#rrggbb" (strips alpha; redux dispatch expects hex).
 export const ensureHex = (c) => tinycolor(c).toHexString();
 
-// Convert a paper.js Color to a CSS string, preserving alpha when < 1.
-export const colorToCss = (c) => {
-  const t = tinycolor({ r: c.red * 255, g: c.green * 255, b: c.blue * 255, a: c.alpha });
-  return c.alpha >= 1 ? t.toHexString() : t.toRgbString();
-};
+// Paper keeps the stop's alpha. tinycolor.toRgbString() rounds it to two
+// decimals, which can change an 8-bit colour just by opening the picker.
+export const colorToCss = (c) => c.toCSS(c.alpha >= 1);

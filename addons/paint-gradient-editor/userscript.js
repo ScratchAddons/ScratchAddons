@@ -1,6 +1,6 @@
 import { GradientOverlay } from "./overlay.js";
 import { clamp, colorToHex, ensureHex, colorToCss } from "./color-utils.js";
-import { setupStateHandlers, COLOR_PROPS, COLOR_ACTIONS, MIXED } from "./state-handlers.js";
+import { setupStateHandlers, dispatchOuterStops, COLOR_ACTIONS, MIXED } from "./state-handlers.js";
 import { selectedShapes } from "./paper-utils.js";
 import { classifyLinearType, vectorToDeg, vectorToCssAngleDeg, makeCoordHelpers } from "./gradient-coords.js";
 
@@ -62,9 +62,7 @@ export default async function ({ addon, msg, console }) {
   // Repaint our paper.js-based preview immediately, then again on the next frame in case React
   // commits the simplified swatch after our first write.
   const dispatchSelectedItems = (items) => {
-    state.selfItemsDispatch = true;
-    addon.tab.redux.dispatch({ type: "scratch-paint/select/CHANGE_SELECTED_ITEMS", selectedItems: items });
-    state.selfItemsDispatch = false;
+    dispatchOuterStops(addon.tab.redux, state, items);
     // Redux/React can briefly repaint Scratch's simplified swatch after selection changes.
     // Apply our custom preview immediately, then again on the next frame in case it gets overwritten.
     syncSwatches();
@@ -77,12 +75,8 @@ export default async function ({ addon, msg, console }) {
 
   // Cache paper.js early so the CHANGE_SELECTED_ITEMS listener can fix MIXED
   // swatches even before the user opens a colour picker.
-  // Also start the continuous new-item patcher which injects the full multi-stop
-  // gradient into shapes as they are drawn live (see patchLayerItems below).
-  let newItemPatcherActive = false;
   addon.tab.traps.getPaper().then((p) => {
     if (!state.cachedPaper) state.cachedPaper = p;
-    if (!newItemPatcherActive) startNewItemPatcher();
   });
 
   // Builds a CSS gradient string from {color, offset} stops (colours already CSS strings).
@@ -152,37 +146,6 @@ export default async function ({ addon, msg, console }) {
     const angleDeg = vectorToCssAngleDeg(Math.cos(rad), Math.sin(rad));
     const css = buildSwatchGradientCss(stops, isRadial, angleDeg);
     if (css) swatch.style.background = css;
-  };
-
-  // Temporarily collapse multi-stop gradients to their outer state.stops so CHANGE_SELECTED_ITEMS
-  // makes Redux/swatches read a stable 2-stop gradient instead of MIXED. Restore the full
-  // paper.js gradient immediately afterwards; syncSwatches() then paints the richer preview.
-  const withCollapsedOuterStops = (items, callback) => {
-    const snapshots = [];
-    for (const item of items) {
-      for (const prop of COLOR_PROPS) {
-        const style = item[prop];
-        const grad = style?.gradient;
-        if (!grad || grad.stops.length <= 2) continue;
-        const stopColors = Array.from(grad.stops).map((stop, index, arr) => ({
-          color: colorToCss(stop.color),
-          offset: stop.offset ?? (index === 0 ? 0 : index === arr.length - 1 ? 1 : 0.5),
-        }));
-        const first = stopColors[0];
-        const last = stopColors[stopColors.length - 1];
-        style.gradient = { stops: [first.color, last.color], radial: grad.radial };
-        style.gradient.stops[0].offset = first.offset;
-        style.gradient.stops[1].offset = last.offset;
-        snapshots.push({ style, radial: grad.radial, stopColors });
-      }
-    }
-    callback();
-    for (const { style, radial, stopColors } of snapshots) {
-      style.gradient = { stops: stopColors.map((stop) => stop.color), radial };
-      for (let i = 0; i < stopColors.length; i++) {
-        if (style.gradient.stops[i]) style.gradient.stops[i].offset = stopColors[i].offset;
-      }
-    }
   };
 
   // ── Read p0/p1, state.extraStops and colours from the first selected paper item ───────
@@ -323,10 +286,12 @@ export default async function ({ addon, msg, console }) {
   };
 
   // ── Shared helper: inject full multi-stop gradient into a single item ─────────────────
-  // Precondition: item[cp] already has a 2-stop gradient matching state.c0hex/state.c1hex.
-  // Used by patchLayerItems (drawing tools) and wrapFillTool (fill tool).
+  // Scratch builds a two-stop gradient from the current palette for each drag or fill.
   const injectMultiStop = (item, cp) => {
-    const grad = item[cp].gradient;
+    const grad = item[cp]?.gradient;
+    if (grad?.stops.length !== 2 || state.extraStops.length === 0) return false;
+    if (colorToHex(grad.stops[0].color) !== state.c0hex || colorToHex(grad.stops[1].color) !== state.c1hex)
+      return false;
     liveGradientItems.add(item);
     item[cp].gradient = {
       stops: [state.c0css, ...state.extraStops.map((s) => s.color), state.c1css],
@@ -338,6 +303,7 @@ export default async function ({ addon, msg, console }) {
       if (g.stops[i + 1]) g.stops[i + 1].offset = state.extraStops[i].offset;
     }
     g.stops[g.stops.length - 1].offset = state.stops.p1;
+    return true;
   };
 
   // ── Copy a paper.js fill/stroke style into the fill palette ───────────────────────────
@@ -408,35 +374,61 @@ export default async function ({ addon, msg, console }) {
     syncFillPaletteSwatch();
   };
 
-  // ── New-item patcher ────────────────────────────────────────────────────────────────────
-  // scratch-paint's drawing tools call styleShape() on every drag frame, which always
-  // creates a 2-stop gradient from Redux primary/secondary.  The item being drawn is always
-  // appended last, so checking only activeLayer.lastChild each rAF (which fires after events
-  // but before paint) is enough to win the race every frame.
-  // Cost when state.extraStops is empty: one lastChild + length-check per frame.
-  const patchLayerItems = () => {
-    if (!state.cachedPaper || state.extraStops.length === 0) return;
-    const item = state.cachedPaper.project.activeLayer.lastChild;
-    if (!item) return;
-    const cp = colorProp();
-    const grad = item[cp]?.gradient;
-    if (!grad || grad.stops.length !== 2) return; // only patch the 2-stop Redux form
-    if (colorToHex(grad.stops[0].color) !== state.c0hex || colorToHex(grad.stops[1].color) !== state.c1hex) return;
-    // This item was just styled by scratch-paint using our outer colours — inject full gradient.
-    injectMultiStop(item, cp);
+  // Scratch appends a shape then restyles it on every drag. Only follow items
+  // appended during this gesture. A matching topmost shape may be unrelated.
+  let drawing = null;
+  const patchDrawing = () => {
+    if (!drawing || addon.self.disabled) return;
+    const { layer, count } = drawing;
+    if (layer === state.cachedPaper.project?.activeLayer && layer.children.length > count) {
+      injectMultiStop(layer.lastChild, colorProp());
+      return layer.lastChild;
+    }
   };
-  const startNewItemPatcher = () => {
-    newItemPatcherActive = true;
-    const loop = () => {
-      if (addon.self.disabled) {
-        newItemPatcherActive = false;
-        return;
-      }
-      patchLayerItems();
-      requestAnimationFrame(loop);
+  const drawFrame = () => {
+    if (!drawing) return;
+    patchDrawing();
+    drawing.frame = requestAnimationFrame(drawFrame);
+  };
+  const cancelDrawing = () => {
+    if (drawing) cancelAnimationFrame(drawing.frame);
+    drawing = null;
+  };
+  const startDrawing = (event) => {
+    if (addon.self.disabled || event.button !== 0 || !event.isPrimary || !state.extraStops.length) return;
+    const mode = addon.tab.redux.state?.scratchPaint?.mode;
+    if (!["RECT", "OVAL", "LINE"].includes(mode) || event.target !== getCanvasEl()) return;
+    const layer = state.cachedPaper?.project?.activeLayer;
+    if (!layer) return;
+    cancelDrawing();
+    drawing = { mode, layer, count: layer.children.length, frame: requestAnimationFrame(drawFrame) };
+  };
+  // Line rebuilds its stroke once more on mouseup, immediately before export
+  // and the Undo snapshot. Only intercept that write on the newly drawn path.
+  const keepLineStops = (item) => {
+    if (Object.hasOwn(item, "strokeColor")) return;
+    const set = (color) => {
+      delete item.strokeColor;
+      item.strokeColor = color;
+      if (!addon.self.disabled) injectMultiStop(item, "strokeColor");
     };
-    requestAnimationFrame(loop);
+    Object.defineProperty(item, "strokeColor", { configurable: true, get: () => item.getStrokeColor(), set });
+    // Scratch may discard a very short line without writing a final stroke.
+    requestAnimationFrame(() => {
+      if (Object.getOwnPropertyDescriptor(item, "strokeColor")?.set === set) delete item.strokeColor;
+    });
   };
+  const finishDrawing = (event) => {
+    if (!drawing || !event.isPrimary) return;
+    // A short drag can finish before its first frame. Patch before Scratch commits it.
+    const item = patchDrawing();
+    if (drawing.mode === "LINE" && item && colorProp() === "strokeColor") keepLineStops(item);
+    cancelDrawing();
+  };
+  document.addEventListener("pointerdown", startDrawing, true);
+  document.addEventListener("pointerup", finishDrawing, true);
+  document.addEventListener("pointercancel", cancelDrawing, true);
+  window.addEventListener("blur", cancelDrawing);
 
   // ── Fill tool multi-stop hook ─────────────────────────────────────────────────────────
   // scratch-paint's FillTool calls _setFillItemColor() on every mouse move/down.
@@ -475,16 +467,13 @@ export default async function ({ addon, msg, console }) {
       const item = tool._getFillItem?.();
       if (!item) return;
       const cp = tool.fillProperty === "fill" ? "fillColor" : "strokeColor";
-      const grad = item[cp]?.gradient;
-      if (!grad || grad.stops.length !== 2) return;
-      if (colorToHex(grad.stops[0].color) !== state.c0hex || colorToHex(grad.stops[1].color) !== state.c1hex) return;
-      injectMultiStop(item, cp);
+      if (!injectMultiStop(item, cp)) return;
       // For linear gradients: override origin/destination to match the custom angle shown
       // in the fill preview box (state.storedAngle), spanning the item's bounding box.
       // createGradientObject() only knows HORIZONTAL/VERTICAL so any custom angle would
       // otherwise snap.  For radial, leave origin/destination alone — orig() already
       // centred the gradient on the pointer position.
-      if (!grad.radial) {
+      if (!item[cp].gradient.radial) {
         const θ = (state.storedAngle * Math.PI) / 180;
         const cosθ = Math.cos(θ);
         const sinθ = Math.sin(θ);
@@ -518,6 +507,7 @@ export default async function ({ addon, msg, console }) {
 
   addon.tab.redux.addEventListener("statechanged", ({ detail }) => {
     if (detail.action.type !== "scratch-paint/modes/CHANGE_MODE") return;
+    cancelDrawing();
     if (detail.action.mode === "FILL") {
       // FillMode.activateTool() runs synchronously in the same dispatch handler,
       // so state.cachedPaper.tool is already the new FillTool instance by the next rAF.
@@ -539,7 +529,6 @@ export default async function ({ addon, msg, console }) {
     colorProp,
     applyAllStops,
     triggerUndo,
-    withCollapsedOuterStops,
     dispatchSelectedItems,
     readCurrentAngle,
     readCurrentStops,
@@ -551,7 +540,7 @@ export default async function ({ addon, msg, console }) {
   };
 
   // ── Redux listeners ──────────────────────────────────────────────────────────────────
-  setupStateHandlers(addon, state, ops, liveGradientItems);
+  setupStateHandlers(addon, state, ops);
 
   // ── Shift-key eyedropper ─────────────────────────────────────────────────────────────
   // Holding Shift over the paint canvas previews a colour-picker cursor and temporarily
@@ -747,13 +736,10 @@ export default async function ({ addon, msg, console }) {
     state.activeOverlay?.close();
     state.activeOverlay?.destroy();
     state.activeOverlay = null;
-    // newItemPatcherActive is cleared by the loop itself on next rAF when it sees disabled.
+    cancelDrawing();
     const canvasEl = getCanvasEl();
     if (canvasEl) canvasEl.style.cursor = "";
     eyedropperCursorActive = false;
-  });
-  addon.self.addEventListener("reenabled", () => {
-    if (state.cachedPaper && !newItemPatcherActive) startNewItemPatcher();
   });
 
   while (true) {

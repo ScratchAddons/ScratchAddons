@@ -8,7 +8,6 @@ import { selectedShapes } from "./paper-utils.js";
  * @property {() => string} colorProp - returns "fillColor" or "strokeColor"
  * @property {() => void} applyAllStops - writes all stop offsets/colours back to paper.js
  * @property {() => void} triggerUndo - commits an undo snapshot to scratch-paint's stack
- * @property {(items: any[], cb: () => void) => void} withCollapsedOuterStops
  * @property {(items: any[]) => void} dispatchSelectedItems
  * @property {(paper: any) => number} readCurrentAngle
  * @property {any} addon
@@ -313,7 +312,7 @@ export class GradientOverlay {
     if (!items.length) return;
     // Collapse both fill and stroke to their outer stops during the Redux refresh so the
     // non-active swatch does not fall back to MIXED when the active stop colour changes.
-    this.#ops.withCollapsedOuterStops(items, () => this.#ops.dispatchSelectedItems(items));
+    this.#ops.dispatchSelectedItems(items);
     // Trigger the opacity-slider addon to re-read Redux and update its handle position.
     this.#ops.addon.tab.redux.dispatch({ type: "scratch-paint/color-index/CHANGE_COLOR_INDEX", index: colorIndex });
   }

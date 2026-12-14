@@ -21,17 +21,40 @@ export const COLOR_ACTIONS = {
 
 // fill/stroke swatches are updated together: Redux only stores a 2-stop simplification,
 // but either side may actually have a multi-stop paper.js gradient.
-export const COLOR_PROPS = ["fillColor", "strokeColor"];
+const COLOR_PROPS = ["fillColor", "strokeColor"];
+
+// Scratch reads just the endpoints for its swatches. Keep the original Paper
+// gradient intact: a round trip through CSS rounds translucent stop colours.
+export function dispatchOuterStops(redux, state, items) {
+  const snapshots = [];
+  try {
+    for (const item of items) {
+      for (const prop of COLOR_PROPS) {
+        const style = item[prop];
+        const gradient = style?.gradient;
+        if (!gradient || gradient.stops.length <= 2) continue;
+        snapshots.push({ style, gradient });
+        const { stops, radial } = gradient;
+        style.gradient = { stops: [stops[0].clone(), stops[stops.length - 1].clone()], radial };
+      }
+    }
+    state.selfItemsDispatch = true;
+    redux.dispatch({ type: "scratch-paint/select/CHANGE_SELECTED_ITEMS", selectedItems: items });
+  } finally {
+    state.selfItemsDispatch = false;
+    for (const { style, gradient } of snapshots) style.gradient = gradient;
+  }
+}
 
 // Register the two main Redux state-change listeners that drive the gradient editor.
-// ops must include: colorProp, applyAllStops, withCollapsedOuterStops, dispatchSelectedItems,
+// ops must include: colorProp, applyAllStops, dispatchSelectedItems,
 //                   readCurrentStops, applyAngle, normalizeStopsForLinear, syncSwatches
-export function setupStateHandlers(addon, state, ops, liveGradientItems) {
+export function setupStateHandlers(addon, state, ops) {
   // CHANGE_SELECTED_ITEMS: restore gradientType if scratch-paint wiped it.
   // (With 2 state.stops scratch-paint reads the gradient fine, but keep this as a safety net.)
   addon.tab.redux.addEventListener("statechanged", ({ detail }) => {
     if (detail.action.type !== "scratch-paint/select/CHANGE_SELECTED_ITEMS") return;
-    if (state.selfItemsDispatch) return; // skip our own re-dispatch
+    if (addon.self.disabled || state.selfItemsDispatch) return;
     if (!state.cachedPaper) return;
 
     // Check paper.js directly — for multi-stop gradients Redux sets gradientType=undefined
@@ -49,7 +72,7 @@ export function setupStateHandlers(addon, state, ops, liveGradientItems) {
         const isSameItem = items[0] === state.lastSelectedPaperItem;
         const paperCount = activeGradient.stops.length;
 
-        if (isSameItem && state.extraStops.length > 0 && paperCount < state.extraStops.length + 2) {
+        if (state.activeOverlay && isSameItem && state.extraStops.length > 0 && paperCount === 2) {
           // scratch-paint wiped extra stops (gradient-type switch or colour swap).
           // Paper always has exactly 2 stops at this point.
           //
@@ -76,32 +99,14 @@ export function setupStateHandlers(addon, state, ops, liveGradientItems) {
           ops.applyAllStops();
         }
 
-        // Normal selection change or re-select.
-        // If the new item has exactly 2 state.stops whose outer colours match our current cache,
-        // has never been processed by us, and we have extra state.stops cached, this is almost
-        // certainly a newly drawn shape that scratch-paint colored using the Redux 2-stop
-        // simplification.  Apply the full multi-stop gradient immediately instead of
-        // wiping the cached state.  The state.activeOverlay check is intentionally omitted:
-        // switching to a drawing tool closes the picker (state.activeOverlay→null) before
-        // CHANGE_SELECTED_ITEMS fires for the new shape.
+        // A selection (including Undo or a costume import) owns its stops, even
+        // when its end colours happen to match the previous drawing palette.
         state.lastSelectedPaperItem = items[0];
-        const isLikelyNewDraw =
-          !isSameItem &&
-          !liveGradientItems.has(items[0]) &&
-          state.extraStops.length > 0 &&
-          paperCount === 2 &&
-          colorToHex(activeGradient.stops[0].color) === state.c0hex &&
-          colorToHex(activeGradient.stops[1].color) === state.c1hex;
-        if (isLikelyNewDraw) {
-          // Re-inject the full multi-stop gradient onto the freshly drawn shape.
-          ops.applyAllStops();
-        } else {
-          state.stops = ops.readCurrentStops(state.cachedPaper); // also updates state.c0css, state.c1css, state.c0hex, state.c1hex
-        }
+        state.stops = ops.readCurrentStops(state.cachedPaper);
       }
 
       // Re-dispatch selection through Redux using collapsed outer state.stops for both sides.
-      ops.withCollapsedOuterStops(items, () => ops.dispatchSelectedItems(items));
+      ops.dispatchSelectedItems(items);
 
       // Infer gradient type if not yet known (first selection before picker open).
       if (activeGradient && !state.lastKnownGradientType) {
