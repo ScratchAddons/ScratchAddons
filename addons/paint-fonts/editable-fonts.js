@@ -1,6 +1,7 @@
 import { fontFor, fontLoaded, getOutline, loadFont, savedFont } from "./google-fonts.js";
 
 const metadataKey = "saGoogleFont";
+const fontHooks = Symbol.for("scratch-addons.paint-fonts");
 const svgNamespace = "http://www.w3.org/2000/svg";
 const undoPrefix = "scratch-paint/undo/";
 const svgFontAttributes = new Set(["font-family", "font-size", "font-weight", "text-anchor", "xml:space"]);
@@ -157,11 +158,18 @@ export default function hookEditableFonts({ addon, paper, clearPreview }) {
     return outline;
   }
 
+  // Other paint tools can render several passes of a label. Share the exact
+  // contours and let them handle the whole label before the single-path fallback.
+  const hooks = (paper.PointText[fontHooks] ??= {});
+  hooks.glyphs = (text) => {
+    const font = fontFor(text.fontFamily);
+    return font && outlineFor(font, text);
+  };
   const drawText = paper.PointText.prototype._draw;
   paper.PointText.prototype._draw = function (ctx, param, viewMatrix) {
-    const font = !addon.self.disabled && fontFor(this.fontFamily);
-    const outline = font && outlineFor(font, this);
+    const outline = !addon.self.disabled && hooks.glyphs(this);
     if (!outline?.pathData) return drawText.apply(this, arguments);
+    if (hooks.draw?.call(this, ctx, param, viewMatrix)) return;
 
     // Use the same glyph positions as the saved SVG while keeping Scratch's text tool and caret.
     const path = (outline.path ??= new Path2D(outline.pathData));
@@ -188,6 +196,7 @@ export default function hookEditableFonts({ addon, paper, clearPreview }) {
     const exports = new Map();
     const svg = exportSVG.call(this, {
       ...options,
+      [fontHooks]: true, // Still a costume save even though we need the DOM before serialization.
       asString: false,
       onExport(item, node, exportOptions) {
         node = options.onExport?.(item, node, exportOptions) || node;
@@ -212,7 +221,9 @@ export default function hookEditableFonts({ addon, paper, clearPreview }) {
     });
     for (const [node, { data, pathData, strokeScale, item }] of exports) {
       const paperData = JSON.parse(node.getAttribute("data-paper-data") || "{}");
-      const metadata = JSON.stringify({ ...paperData, [metadataKey]: data });
+      paperData[metadataKey] = data;
+      if (pathData && hooks.exportLabel?.(svg, node, item, paperData, pathData)) continue;
+      const metadata = JSON.stringify(paperData);
       if (pathData) {
         const shape = document.createElementNS(svgNamespace, "path");
         for (const { name, value } of node.attributes) {
@@ -307,6 +318,7 @@ export default function hookEditableFonts({ addon, paper, clearPreview }) {
           const otherData = { ...item.data };
           delete otherData[metadataKey];
           text.data = otherData;
+          if (hooks.restoreLabel?.(item, text)) return;
           text.insertAbove(item);
           text.selected = item.selected;
           item.remove();

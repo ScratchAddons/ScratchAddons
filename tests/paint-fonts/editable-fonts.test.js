@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import hookEditableFonts, { clearSavedFont, hasSavedFont } from "../../addons/paint-fonts/editable-fonts.js";
-import { loadFont, savedFont } from "../../addons/paint-fonts/google-fonts.js";
+import { fontFor, getOutline, loadFont, savedFont } from "../../addons/paint-fonts/google-fonts.js";
 
 vi.mock("../../addons/paint-fonts/google-fonts.js", () => ({
   fontFor: vi.fn(),
@@ -66,4 +66,53 @@ test("a pending restore does not replace a newly chosen font", async () => {
   await finishLoading();
   expect(text.fontFamily).toBe("Serif");
   expect(hasSavedFont(text)).toBe(false);
+});
+
+test("a layered label uses the same glyphs for drawing and export without a second single-path conversion", () => {
+  const key = Symbol.for("scratch-addons.paint-fonts");
+  const font = { family: { name: "Lobster" }, file: "lobster.ttf", style: "regular" };
+  fontFor.mockReturnValue(font);
+  getOutline.mockReturnValue("M0 0L10 0Z");
+  class PointText {}
+  const label = Object.assign(new PointText(), { content: "Hi", fontFamily: "Lobster", hasStroke: () => false });
+  const node = { getAttribute: () => '{"other":1}' };
+  const svg = {};
+  class Project {
+    activeLayer = { data: { isPaintingLayer: true }, getItem: () => label };
+    exportSVG(options) {
+      expect(options.asString).toBe(false);
+      expect(options[key]).toBe(true);
+      options.onExport(label, node, options);
+      return svg;
+    }
+  }
+  const paper = { PointText, Project };
+  const addon = { self: new EventTarget(), tab: { redux: new EventTarget() } };
+  const hooks = (PointText[key] = { draw: vi.fn(() => true), exportLabel: vi.fn(() => true) });
+  const serializeToString = vi.fn(() => "<svg/>");
+  vi.stubGlobal(
+    "XMLSerializer",
+    class {
+      serializeToString = serializeToString;
+    }
+  );
+  try {
+    hookEditableFonts({ addon, paper, clearPreview: vi.fn() });
+    label._draw({}, {}, {});
+    expect(hooks.draw.mock.contexts).toEqual([label]);
+    expect(new Project().exportSVG({ bounds: "content", asString: true })).toBe("<svg/>");
+    expect(hooks.exportLabel).toHaveBeenCalledWith(
+      svg,
+      node,
+      label,
+      { other: 1, saGoogleFont: expect.objectContaining({ content: "Hi", face: font.file }) },
+      hooks.glyphs(label).pathData
+    );
+    expect(getOutline).toHaveBeenCalledTimes(1);
+    expect(serializeToString).toHaveBeenCalledWith(svg);
+  } finally {
+    vi.unstubAllGlobals();
+    fontFor.mockReset();
+    getOutline.mockReset();
+  }
 });
