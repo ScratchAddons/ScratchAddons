@@ -69,6 +69,7 @@ test("a pending restore does not replace a newly chosen font", async () => {
 });
 
 test("a layered label uses the same glyphs for drawing and export without a second single-path conversion", () => {
+  let exportsAsString = true;
   const key = Symbol.for("scratch-addons.paint-fonts");
   const font = { family: { name: "Lobster" }, file: "lobster.ttf", style: "regular" };
   fontFor.mockReturnValue(font);
@@ -81,7 +82,7 @@ test("a layered label uses the same glyphs for drawing and export without a seco
     activeLayer = { data: { isPaintingLayer: true }, getItem: () => label };
     exportSVG(options) {
       expect(options.asString).toBe(false);
-      expect(options[key]).toBe(true);
+      expect(options[key]).toBe(exportsAsString);
       options.onExport(label, node, options);
       return svg;
     }
@@ -108,7 +109,13 @@ test("a layered label uses the same glyphs for drawing and export without a seco
       { other: 1, saGoogleFont: expect.objectContaining({ content: "Hi", face: font.file }) },
       hooks.glyphs(label).pathData
     );
+    exportsAsString = false;
+    const onExport = vi.fn();
+    expect(new Project().exportSVG({ bounds: "content", onExport })).toBe(svg);
+    expect(onExport).toHaveBeenCalledWith(label, node, expect.anything());
+    expect(hooks.exportLabel).toHaveBeenCalledTimes(2);
     expect(getOutline).toHaveBeenCalledTimes(1);
+    expect(serializeToString).toHaveBeenCalledTimes(1);
     expect(serializeToString).toHaveBeenCalledWith(svg);
   } finally {
     vi.unstubAllGlobals();

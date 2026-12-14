@@ -186,8 +186,7 @@ export default function hookEditableFonts({ addon, paper, clearPreview }) {
   paper.Project.prototype.exportSVG = function (options) {
     if (options?.asString && options.bounds === "content") clearPreview();
     if (
-      !options?.asString ||
-      options.bounds !== "content" ||
+      options?.bounds !== "content" ||
       !this.activeLayer?.data.isPaintingLayer ||
       !this.activeLayer.getItem({ class: paper.PointText, match: (text) => !!fontFor(text.fontFamily) })
     ) {
@@ -196,7 +195,9 @@ export default function hookEditableFonts({ addon, paper, clearPreview }) {
     const exports = new Map();
     const svg = exportSVG.call(this, {
       ...options,
-      [fontHooks]: true, // Still a costume save even though we need the DOM before serialization.
+      // Bitmap conversion renders the DOM directly. It needs the same glyphs,
+      // but other tools must only halve coordinates for a costume save.
+      [fontHooks]: !!options.asString,
       asString: false,
       onExport(item, node, exportOptions) {
         node = options.onExport?.(item, node, exportOptions) || node;
@@ -249,7 +250,7 @@ export default function hookEditableFonts({ addon, paper, clearPreview }) {
         node.setAttribute("data-paper-data", metadata);
       }
     }
-    return new XMLSerializer().serializeToString(svg);
+    return options.asString ? new XMLSerializer().serializeToString(svg) : svg;
   };
 
   function restoreText() {
