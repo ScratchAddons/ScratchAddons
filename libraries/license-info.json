@@ -38,6 +38,11 @@
   "comlink": {
     "license": "Apache-2.0"
   },
+  "opentype.js": {
+    "license": "MIT",
+    "year": "2020",
+    "fullname": "Frederik De Bleser"
+  },
   "Sora": {
     "license": "OFL",
     "year": "2019",

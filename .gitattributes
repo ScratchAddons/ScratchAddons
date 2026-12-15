@@ -19,10 +19,14 @@
 *.woff2 binary
 
 *.md export-ignore
+*.test.* export-ignore
+*_test.py export-ignore
+test_*.py export-ignore
 LICENSE export-ignore
 eslint.config.mjs export-ignore
 .* export-ignore
 dist export-ignore
+tests export-ignore
 typedef.js export-ignore
 
 libraries/README.md -export-ignore
