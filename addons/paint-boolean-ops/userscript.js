@@ -1,24 +1,25 @@
-﻿import { applyHotfixes } from "./hotfixes.js";
+﻿import { createPaintActions } from "./paint-actions.js";
+import { applyHotfixes } from "./hotfixes.js";
 import { createPaintToolbarController } from "./toolbar-controller.js";
 import {
-  applyStyle,
   cleanResult,
-  cloneStyle,
-  convertTextItems,
   getLeafPaths,
   getPaintingSelected,
   getTopLevelSelected,
-  intersectRegionsFrom,
-  itemToRegion,
-  offsetItem,
-  preprocessPaths,
-  subtractCuttersFrom,
+  getVisiblePaintTargets,
 } from "./paper-helpers.js";
+import {
+  clipItem,
+  divideItems,
+  moveFromProject,
+  operationBudget,
+  pathInSpace,
+  replaceItems,
+  unionRegions,
+} from "./boolean-operations.js";
 
 export default async function ({ addon, msg }) {
-  // Wait for Redux before reading the active paint tool or listening for changes.
   await addon.tab.redux.initialize();
-  // Wait until Scratch's generated More-menu disabled class is available.
   await addon.tab.scratchClassReady();
 
   // Mangled disabled-state class, populated after first DOM injection.
@@ -32,35 +33,34 @@ export default async function ({ addon, msg }) {
   shapingSection.setAttribute("dir", "");
   addon.tab.displayNoneWhileDisabled(shapingSection);
 
-  // Builds one inline toolbar button (icon + label) for a shaping operation.
-  const makeItem = (iconFile, label, title, op) => {
-    const btn = document.createElement("span");
-    btn.className = "sa-shaping-item";
-    btn.setAttribute("role", "button");
-    btn.title = title;
-    btn.dataset.saOp = op;
-    const img = document.createElement("img");
-    img.className = "sa-shaping-item-icon";
-    img.draggable = false;
-    img.src = `${addon.self.dir}/icons/${iconFile}`;
-    const lbl = document.createElement("span");
-    lbl.className = "sa-shaping-item-label";
-    lbl.textContent = label;
-    btn.appendChild(img);
-    btn.appendChild(lbl);
-    return btn;
-  };
+  function createButtons(op, description) {
+    const inline = document.createElement("span");
+    inline.setAttribute("role", "button");
+    inline.dataset.saOp = op;
+    inline.title = msg(description);
+    const icon = document.createElement("img");
+    icon.draggable = false;
+    icon.src = `${addon.self.dir}/icons/${op}.svg`;
+    const label = document.createElement("span");
+    label.textContent = msg(op);
+    inline.append(icon, label);
 
-  const uniteBtn = makeItem("unite.svg", msg("unite"), msg("unite-desc"), "unite");
-  const subtractBtn = makeItem("subtract.svg", msg("subtract"), msg("subtract-alt"), "subtract");
-  const intersectBtn = makeItem("intersect.svg", msg("intersect"), msg("intersect-alt"), "intersect");
-  const compoundBtn = makeItem("combine.svg", msg("combine"), msg("combine-desc"), "combine");
-  const expandBtn = makeItem("expand.svg", msg("expand"), msg("expand-desc"), "expand");
+    // Scratch supplies different native classes when it mounts the More menu.
+    const more = inline.cloneNode(true);
+    addon.tab.displayNoneWhileDisabled(more);
+    inline.className = "sa-shaping-item";
+    icon.className = "sa-shaping-item-icon";
+    label.className = "sa-shaping-item-label";
+    return [inline, more];
+  }
 
-  // Each group gets native input-group classes (flex layout, inter-group spacing) once
-  // known. A dashed-border separator goes on a group div, never on a button directly -
-  // that class assumes a group-div's box model and strips borders/padding meant for
-  // separators when applied to a button (e.g. under the compact-editor addon).
+  const [uniteBtn, moreUniteBtn] = createButtons("unite", "unite-desc");
+  const [subtractBtn, moreSubtractBtn] = createButtons("subtract", "subtract-alt");
+  const [intersectBtn, moreIntersectBtn] = createButtons("intersect", "intersect-alt");
+  const [compoundBtn, moreCompoundBtn] = createButtons("combine", "combine-desc");
+  const [offsetBtn, moreOffsetBtn] = createButtons("offset", "offset-desc");
+  const allMoreItems = [moreUniteBtn, moreSubtractBtn, moreIntersectBtn, moreCompoundBtn, moreOffsetBtn];
+
   const makeGroup = (...items) => {
     const group = document.createElement("div");
     group.append(...items);
@@ -68,56 +68,43 @@ export default async function ({ addon, msg }) {
   };
   const booleanOpsGroup = makeGroup(uniteBtn, subtractBtn, intersectBtn);
   const compoundGroup = makeGroup(compoundBtn);
-  const expandGroup = makeGroup(expandBtn);
-  shapingSection.append(booleanOpsGroup, compoundGroup, expandGroup);
+  const offsetGroup = makeGroup(offsetBtn);
+  shapingSection.append(booleanOpsGroup, compoundGroup, offsetGroup);
 
   // ── Click handler ─────────────────────────────────────────────────────
   // Routes clicks on any [data-sa-op] element to the correct operation.
-  const handleClick = (e) => {
+  const handleClick = async (e) => {
     if (addon.self.disabled) return;
     const btn = e.target.closest("[data-sa-op]");
     if (!btn) return;
     const op = btn.dataset.saOp;
-    // Inline and More buttons use different disabled classes, but both contain this marker.
-    if ([...btn.classList].some((className) => className.includes("mod-disabled"))) return;
-    if (op === "combine") performCombine();
-    else if (op === "release") performRelease();
-    else if (op === "expand") performOffset();
-    else if (op === "intersect" && e.altKey) performDivide();
-    else if (op === "subtract" && e.shiftKey) performBooleanOp("subtract", e.altKey);
-    else if (op === "subtract") performPunchThrough(e.altKey);
-    else performBooleanOp(op, e.altKey);
+    if (op === "unite" && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+      void paintActions.performPaintedUnite(btn);
+      return;
+    }
+    if ([...btn.classList].some((name) => name.includes("mod-disabled"))) return;
+    const rect = btn.getBoundingClientRect();
+    try {
+      if (op === "offset") return await paintActions.performOffset(btn);
+      const paper = await addon.tab.traps.getPaper();
+      let changed;
+      if (op === "combine") changed = performCombine(paper);
+      else if (op === "release") changed = performRelease(paper);
+      else if (op === "unite") changed = performUnite(paper, e.altKey);
+      else if (op === "intersect" && e.altKey) changed = performDivide(paper);
+      else changed = await performCut(paper, op, e.shiftKey, e.altKey);
+      if (changed) {
+        triggerUpdateImage();
+        deferUpdateButtonStates();
+      }
+    } catch (error) {
+      paintActions.reportPaintFailure(error, rect);
+    }
   };
   shapingSection.addEventListener("click", handleClick);
 
-  // ── More-popover item factory ──────────────────────────────────────────
-  // Builds a button matching the native More popover item structure.
-  // Disabled More items need both the menu class and the shared button class
-  // for correct behavior and opacity. Resolve the menu class directly because
-  // the menu may contain no disabled native item to copy.
+  for (const button of allMoreItems) button.addEventListener("click", handleClick);
   const moreMenuDisabledClass = addon.tab.scratchClass("fixed-tools_mod-disabled");
-
-  const makeMoreItem = (iconFile, label, op) => {
-    const btn = document.createElement("span");
-    btn.dataset.saOp = op;
-    addon.tab.displayNoneWhileDisabled(btn);
-    const img = document.createElement("img");
-    img.draggable = false;
-    img.src = `${addon.self.dir}/icons/${iconFile}`;
-    const lbl = document.createElement("span");
-    lbl.textContent = label;
-    btn.appendChild(img);
-    btn.appendChild(lbl);
-    btn.addEventListener("click", handleClick);
-    return btn;
-  };
-
-  const moreUniteBtn = makeMoreItem("unite.svg", msg("unite"), "unite");
-  const moreSubtractBtn = makeMoreItem("subtract.svg", msg("subtract"), "subtract");
-  const moreIntersectBtn = makeMoreItem("intersect.svg", msg("intersect"), "intersect");
-  const moreCompoundBtn = makeMoreItem("combine.svg", msg("combine"), "combine");
-  const moreExpandBtn = makeMoreItem("expand.svg", msg("expand"), "expand");
-  const allMoreItems = [moreUniteBtn, moreSubtractBtn, moreIntersectBtn, moreCompoundBtn, moreExpandBtn];
 
   // ── Enable/disable buttons based on current paper.js selection ─────────
   // Runs fn after React's next two paint frames. This is necessary because
@@ -127,6 +114,20 @@ export default async function ({ addon, msg }) {
 
   // Schedules updateButtonStates once the round-trip above has settled.
   const deferUpdateButtonStates = () => afterReduxRoundTrip(updateButtonStates);
+
+  let paintModifier = false;
+  let divideModifier = false;
+  const updateModifier = (event) => {
+    const next = !!(event.ctrlKey || event.metaKey);
+    if (next === paintModifier && !!event.altKey === divideModifier) return;
+    divideModifier = !!event.altKey;
+    paintModifier = next;
+    deferUpdateButtonStates();
+  };
+  document.addEventListener("keydown", updateModifier);
+  document.addEventListener("keyup", updateModifier);
+  window.addEventListener("blur", updateModifier);
+  const paintActions = createPaintActions({ addon, msg, deferUpdateButtonStates, getPaintEditorStateNode });
 
   // Include paths inside Groups and CompoundPaths, not only top-level shapes.
   const getOpenClosePaths = (paper) =>
@@ -145,399 +146,154 @@ export default async function ({ addon, msg }) {
       }
     }
     const paper = await addon.tab.traps.getPaper();
-    const sel = paper.project.selectedItems.filter(
-      (item) =>
-        (item instanceof paper.Path || item instanceof paper.CompoundPath || item instanceof paper.Group) &&
-        item.parent instanceof paper.Layer
-    );
-    const textCount = paper.project.selectedItems.filter(
-      (item) => item instanceof paper.PointText && item.parent instanceof paper.Layer
-    ).length;
-    const openClosePaths = getOpenClosePaths(paper);
+    const sel = getTopLevelSelected(paper);
+    const hasText = sel.some((item) => item instanceof paper.PointText);
+    const offsetTargets = getVisiblePaintTargets(paper, sel);
+    paintActions.updateOutlineButton(offsetTargets, paper);
     const hasMultiple = sel.length >= 2;
     const hasCompound = sel.some((item) => item instanceof paper.CompoundPath);
-    const totalCount = sel.length + textCount;
-    // Count only leaves that unite would actually operate on: CompoundPaths and closed Paths.
-    // Open paths are left behind by unite, so they don't count toward the threshold.
-    const effectiveLeafCount = sel
-      .flatMap((item) => getLeafPaths(item, paper))
-      .filter((l) => l instanceof paper.CompoundPath || (l instanceof paper.Path && l.closed)).length;
-    const isOperationEnabled = (op) => {
-      if (op === "unite") return textCount >= 1 || effectiveLeafCount >= 2;
-      if (op === "expand") return totalCount >= 1;
-      if (op === "combine" || op === "release") return totalCount >= 2 || hasCompound;
-      return totalCount >= 2; // subtract, intersect
+    const effectiveLeafCount = getPaintingSelected(paper).length;
+    const enabled = (op) => {
+      if (op === "unite" && paintModifier) return offsetTargets.length > 0;
+      if (op === "unite") return hasText || effectiveLeafCount >= 2;
+      if (op === "intersect" && divideModifier) return effectiveLeafCount >= 2;
+      if (op === "offset") return offsetTargets.length > 0;
+      if (op === "combine" || op === "release") return hasMultiple || hasCompound;
+      return hasMultiple;
     };
     if (modDisabledClass) {
       for (const btn of shapingSection.querySelectorAll("[data-sa-op]")) {
-        btn.classList.toggle(modDisabledClass, !isOperationEnabled(btn.dataset.saOp));
+        btn.classList.toggle(modDisabledClass, !enabled(btn.dataset.saOp));
       }
     }
-    const moreDisabledClasses = [moreMenuDisabledClass, modDisabledClass].filter(Boolean);
-    if (moreDisabledClasses.length) {
-      for (const btn of allMoreItems) {
-        for (const disabledClass of moreDisabledClasses) {
-          btn.classList.toggle(disabledClass, !isOperationEnabled(btn.dataset.saOp));
-        }
+    const disabledClasses = [moreMenuDisabledClass, modDisabledClass].filter(Boolean);
+    for (const btn of allMoreItems) {
+      for (const cls of disabledClasses) {
+        btn.classList.toggle(cls, !enabled(btn.dataset.saOp));
       }
     }
-    // Compound button morphs: combine ↔ release based on selection.
-    const compoundOp = hasMultiple ? "combine" : hasCompound ? "release" : "combine";
-    compoundBtn.dataset.saOp = compoundOp;
-    compoundBtn.title = msg(`${compoundOp}-desc`);
-    compoundBtn.querySelector(".sa-shaping-item-icon").src = `${addon.self.dir}/icons/${compoundOp}.svg`;
-    compoundBtn.querySelector(".sa-shaping-item-label").textContent = msg(compoundOp);
-    moreCompoundBtn.dataset.saOp = compoundOp;
-    moreCompoundBtn.querySelector("img").src = `${addon.self.dir}/icons/${compoundOp}.svg`;
-    moreCompoundBtn.querySelector("span").textContent = msg(compoundOp);
-    // Open/Close button morphs: "Open Shape" when selection is closed, "Close Shape" when open.
-    const allOpen = openClosePaths.length > 0 && openClosePaths.every((path) => !path.closed);
+    const compoundOp = !hasMultiple && hasCompound ? "release" : "combine";
+    for (const button of [compoundBtn, moreCompoundBtn]) {
+      button.dataset.saOp = compoundOp;
+      button.title = msg(`${compoundOp}-desc`);
+      button.querySelector("img").src = `${addon.self.dir}/icons/${compoundOp}.svg`;
+      button.querySelector("span").textContent = msg(compoundOp);
+    }
+    const paths = getOpenClosePaths(paper);
+    const allOpen = paths.length > 0 && paths.every((p) => !p.closed);
     const openCloseLabel = allOpen ? msg("close-shape") : msg("open-shape");
     const openCloseDesc = allOpen ? msg("close-shape-desc") : msg("open-shape-desc");
     // Update the mode-tools context bar button if it exists.
     if (modeToolsOCLbl) modeToolsOCLbl.textContent = openCloseLabel;
     if (modeToolsOCBtn) {
       modeToolsOCBtn.title = openCloseDesc;
-      if (modDisabledClass) modeToolsOCBtn.classList.toggle(modDisabledClass, openClosePaths.length === 0);
+      if (modDisabledClass) modeToolsOCBtn.classList.toggle(modDisabledClass, !paths.length);
     }
-    if (modDisabledClass) compoundBtn.classList.toggle(modDisabledClass, !(totalCount >= 2 || hasCompound));
   };
 
-  // Runs a flat unite, subtract, or intersect on the current paper.js selection.
-  // keepTop=true clones the front shape and keeps it in place after the op.
-  const performBooleanOp = async (opName, keepTop = false) => {
-    const paper = await addon.tab.traps.getPaper();
-
-    if (opName === "subtract" || opName === "intersect") {
-      // Auto-expand any selected text items to paths before operating.
-      convertTextItems(paper);
-      // Group-aware subtract/intersect: the backmost top-level item is the
-      // target; everything above it defines the operating region.
-      const topLevel = getTopLevelSelected(paper);
-      if (topLevel.length < 2) return;
-      const bottom = topLevel[0];
-      const uppers = topLevel.slice(1);
-      const bottomLeaves = getLeafPaths(bottom, paper);
-      const upperLeaves = uppers.flatMap((u) => getLeafPaths(u, paper));
-      preprocessPaths([...bottomLeaves, ...upperLeaves], paper);
-
-      // If keepTop, clone ALL uppers before they get removed — they'll be
-      // kept in place and selected after the operation.
-      const upperCopies =
-        keepTop && opName === "subtract"
-          ? uppers.map((u) => {
-              const c = u.clone();
-              c.selected = false;
-              return c;
-            })
-          : null;
-      // For intersect keepTop, only retain the topmost upper (the clip shape).
-      const topItem = uppers[uppers.length - 1];
-      const topCopy = keepTop && opName === "intersect" ? topItem.clone() : null;
-      if (topCopy) topCopy.selected = false;
-
-      let rebuilt;
-      if (opName === "subtract") {
-        rebuilt = subtractCuttersFrom(bottom, upperLeaves, paper);
+  const performCut = async (paper, op, shift, keep) => {
+    const roots = getTopLevelSelected(paper);
+    if (roots.length < 2) return false;
+    const prepare = operationBudget(roots);
+    // Normal Subtract cuts each selected item below the frontmost one.
+    const punch = op === "subtract" && !shift;
+    const targets = punch ? roots.slice(0, -1) : roots.slice(0, 1);
+    const cutters = punch ? roots.slice(-1) : roots.slice(1);
+    const regions = [];
+    const painted = [];
+    for (const cutter of cutters) {
+      const leaves = getLeafPaths(cutter, paper);
+      if (op === "intersect") {
+        // One group is a single clip mask; each additional selected root clips again.
+        regions.push(
+          unionRegions(
+            leaves.map((leaf) => pathInSpace(leaf, paper)),
+            prepare
+          )
+        );
       } else {
-        // Each upper top-level item is unioned into one region before clipping,
-        // so a group acts as a single indivisible cookie-cutter.
-        const clipRegions = uppers.map((u) => itemToRegion(u, paper));
-        rebuilt = intersectRegionsFrom(bottom, clipRegions, paper);
-        for (const r of clipRegions) r.remove();
-      }
-
-      const bottomIdx = bottom.index;
-      const layer = bottom.layer;
-      bottom.selected = false;
-      bottom.remove();
-      for (const upper of uppers) {
-        upper.selected = false;
-        upper.remove();
-      }
-      if (rebuilt) {
-        layer.insertChild(bottomIdx, rebuilt);
-        // Only select the rebuilt bottom when not keeping uppers.
-        if (!upperCopies) rebuilt.selected = true;
-      }
-      // Subtract+Alt: restore all upper copies, select them only.
-      // No bringToFront() needed — each clone was inserted right after its
-      // original by clone(), so removing the original leaves the clone at the
-      // correct z-index automatically.
-      if (upperCopies) {
-        for (const c of upperCopies) c.selected = true;
-      }
-      // Intersect+Alt: restore just the topmost clip shape and select it.
-      if (topCopy) topCopy.selected = true;
-      triggerUpdateImage();
-      deferUpdateButtonStates();
-      return;
-    }
-
-    // unite: optionally convert any selected text items to path outlines first.
-    let convertedText = 0;
-    if (opName === "unite") convertedText = convertTextItems(paper);
-    // flat selection, chain back→front into one result.
-    const selected = getPaintingSelected(paper);
-    if (selected.length < 2) {
-      // Single converted text item: no unite needed, just save.
-      if (convertedText > 0 && selected.length === 1) {
-        triggerUpdateImage();
-        deferUpdateButtonStates();
-      }
-      return;
-    }
-    preprocessPaths(selected, paper);
-
-    // When keepTop is set, clone the frontmost shape before anything is removed.
-    const topClone = keepTop ? selected[selected.length - 1].clone() : null;
-    if (topClone) topClone.selected = false;
-
-    const bottomStyle = cloneStyle(selected[0]);
-    let result = selected[0];
-    const toRemove = [];
-    for (let i = 1; i < selected.length; i++) {
-      const prev = result;
-      result = prev[opName](selected[i]);
-      toRemove.push(prev, selected[i]);
-    }
-    for (const item of toRemove) {
-      if (item !== result) item.remove();
-    }
-    const cleaned = cleanResult(result);
-    if (cleaned) {
-      applyStyle(cleaned, bottomStyle);
-      cleaned.selected = true;
-    }
-    // No bringToFront() — clone lands at the correct z-index once its original is removed.
-    triggerUpdateImage();
-    deferUpdateButtonStates();
-  };
-
-  // ── Punch Through (Shift+Subtract) ──────────────────────────────────────
-  // The topmost selected item cuts through every other selected item.
-  // Targets are processed front→back so index insertions don't shift unprocessed items.
-  const performPunchThrough = async (keepTop = false) => {
-    const paper = await addon.tab.traps.getPaper();
-    convertTextItems(paper);
-    const topLevel = getTopLevelSelected(paper);
-    if (topLevel.length < 2) return;
-
-    const topItem = topLevel[topLevel.length - 1];
-    const targets = topLevel.slice(0, -1);
-    const cutterLeaves = getLeafPaths(topItem, paper);
-    preprocessPaths([...targets.flatMap((t) => getLeafPaths(t, paper)), ...cutterLeaves], paper);
-
-    // Process front→back so high-index insertions don't disturb lower targets.
-    const allResults = [];
-    for (const target of [...targets].reverse()) {
-      const targetLayerIdx = target.index;
-      const layer = target.layer;
-      // subtractCuttersFrom preserves arbitrary nesting depth.
-      const rebuilt = subtractCuttersFrom(target, cutterLeaves, paper);
-      target.selected = false;
-      target.remove();
-      if (rebuilt) {
-        layer.insertChild(targetLayerIdx, rebuilt);
-        allResults.push(rebuilt);
-      }
-    }
-
-    const topCopy = keepTop ? topItem.clone() : null;
-    if (topCopy) topCopy.selected = false;
-
-    topItem.selected = false;
-    topItem.remove();
-    for (const r of allResults) r.selected = true;
-    // Restore the cutter and select it too. No bringToFront() needed — the
-    // clone was inserted after topItem by clone(), so topItem.remove() leaves
-    // it at the correct z-index.
-    if (topCopy) topCopy.selected = true;
-    triggerUpdateImage();
-    deferUpdateButtonStates();
-  };
-
-  // ── Divide (Alt+Intersect) ────────────────────────────────────────────────
-  // Splits all selected shapes into every distinct non-overlapping region,
-  // like Illustrator's Divide Pathfinder. Each overlap fragment takes the
-  // colour of the frontmost shape covering it.
-  const performDivide = async () => {
-    const paper = await addon.tab.traps.getPaper();
-    convertTextItems(paper);
-    const selected = getPaintingSelected(paper);
-    if (selected.length < 2) return;
-    preprocessPaths(selected, paper);
-
-    // Seed with backmost shape.
-    let regions = [selected[0].clone()];
-    let styles = [cloneStyle(selected[0])];
-
-    for (let i = 1; i < selected.length; i++) {
-      const shape = selected[i];
-      const shapeStyle = cloneStyle(shape);
-      const nextRegions = [];
-      const nextStyles = [];
-
-      // exclusive = part of shape not yet covered by any existing region.
-      let exclusive = shape.clone();
-
-      for (let j = 0; j < regions.length; j++) {
-        const region = regions[j];
-        const regionStyle = styles[j];
-
-        const overlap = region.intersect(shape);
-        const remainder = region.subtract(shape);
-
-        // Trim exclusive by this region.
-        const prevExclusive = exclusive;
-        exclusive = exclusive.subtract(region);
-        prevExclusive.remove();
-
-        region.remove(); // split into overlap + remainder — original no longer needed.
-
-        const cleanOverlap = cleanResult(overlap);
-        if (cleanOverlap) {
-          nextRegions.push(cleanOverlap);
-          nextStyles.push(shapeStyle);
-        } // front colour wins
-
-        const cleanRemainder = cleanResult(remainder);
-        if (cleanRemainder) {
-          nextRegions.push(cleanRemainder);
-          nextStyles.push(regionStyle);
+        for (const leaf of leaves) {
+          if (leaf.hasStroke()) painted.push(leaf);
+          else regions.push(pathInSpace(leaf, paper));
         }
       }
-
-      // The part of the incoming shape not covered by any prior region.
-      const cleanExclusive = cleanResult(exclusive);
-      if (cleanExclusive) {
-        nextRegions.push(cleanExclusive);
-        nextStyles.push(shapeStyle);
-      }
-
-      regions = nextRegions;
-      styles = nextStyles;
     }
-
-    // Remove originals.
-    for (const item of selected) {
-      item.selected = false;
-      item.remove();
+    if (painted.length) {
+      const region = await paintActions.preparePaintedCutter(paper, painted);
+      if (!region) return false;
+      regions.push(region);
     }
-
-    // Apply styles and select all result fragments.
-    for (let k = 0; k < regions.length; k++) {
-      applyStyle(regions[k], styles[k]);
-      regions[k].selected = true;
+    if (!regions.length) return false;
+    const check = operationBudget([...targets, ...regions]);
+    const outputs = new Map();
+    for (const target of targets) {
+      const result = clipItem(target, regions, op, paper, check);
+      outputs.set(target, result ? [result] : []);
     }
-
-    triggerUpdateImage();
-    deferUpdateButtonStates();
+    for (const cutter of cutters) if (!keep) outputs.set(cutter, []);
+    replaceItems(outputs, keep ? cutters : [], punch || !keep);
+    return true;
   };
 
-  // ── Combine ───────────────────────────────────────────────────────────────
-  // Merges all selected paths into one CompoundPath using the even-odd fill
-  // rule, so overlapping areas become transparent holes.
-  const performCombine = async () => {
-    const paper = await addon.tab.traps.getPaper();
-    convertTextItems(paper);
-    const selectedRoots = getTopLevelSelected(paper);
-    const selected = selectedRoots
-      .flatMap((item) => getLeafPaths(item, paper))
-      .filter((item) => item instanceof paper.Path || item instanceof paper.CompoundPath);
-    if (selected.length < 2) return;
-
-    // Style from the backmost (bottom) shape.
-    const bottomStyle = cloneStyle(selected[0]);
-
-    // Collect all leaf Path nodes, flattening Groups and CompoundPaths.
-    const leafPaths = [];
-    for (const item of selected) {
-      // A selected Group also selects its descendants. Bake each descendant's
-      // full ancestor transform before moving it into the top-level CompoundPath.
-      const matrix = item.globalMatrix.clone();
-      const clone = item.clone();
-      clone.remove();
-      clone.matrix = matrix;
-      clone.applyMatrix = true;
-      if (item instanceof paper.CompoundPath) {
-        leafPaths.push(...clone.removeChildren());
-        clone.remove();
-      } else {
-        leafPaths.push(clone);
-      }
-    }
-
-    for (const item of selectedRoots) {
-      item.selected = false; // must deselect BEFORE remove so paper clears it from selectedItems
-      item.remove();
-    }
-
-    const cp = new paper.CompoundPath({ children: leafPaths });
-    cp.fillRule = "evenodd";
-    applyStyle(cp, bottomStyle);
-    cp.selected = true;
-
-    triggerUpdateImage();
-    deferUpdateButtonStates();
-  };
-
-  // ── Release ───────────────────────────────────────────────────────────────
-  // Splits any selected CompoundPaths back into their individual child paths.
-  const performRelease = async () => {
-    const paper = await addon.tab.traps.getPaper();
-    const selected = paper.project.selectedItems.filter((item) => item instanceof paper.CompoundPath);
-    if (selected.length < 1) return;
-
-    for (const cp of selected) {
-      const parentLayer = cp.layer;
-      const idx = cp.index;
-      const style = cloneStyle(cp);
-      const children = cp.removeChildren();
-      cp.remove();
-      for (let i = 0; i < children.length; i++) {
-        parentLayer.insertChild(idx + i, children[i]);
-        applyStyle(children[i], style);
-        children[i].selected = true;
-      }
-    }
-    triggerUpdateImage();
-    deferUpdateButtonStates();
-  };
-
-  // ── Outline Expand ────────────────────────────────────────────────────────
-  // Outsets each selected shape by half its stroke width, turning the visual
-  // stroke into a filled outline. Text items are converted to paths first.
-  const performOffset = async () => {
-    const paper = await addon.tab.traps.getPaper();
-    convertTextItems(paper);
-
-    const selected = paper.project.selectedItems.filter(
-      (item) =>
-        item.layer?.data?.isPaintingLayer &&
-        (item instanceof paper.Path || item instanceof paper.CompoundPath || item instanceof paper.Group) &&
-        item.parent instanceof paper.Layer
+  const performUnite = (paper, keep) => {
+    const items = getPaintingSelected(paper);
+    if (!items.length || (items.length === 1 && !(items[0] instanceof paper.PointText))) return false;
+    const bottom = items[0];
+    const check = operationBudget(items);
+    const result = cleanResult(
+      unionRegions(
+        items.map((item) => pathInSpace(item, paper)),
+        check
+      )
     );
-    if (!selected.length) return;
-
-    for (const item of selected) {
-      // Expand by half the stroke width — approximates converting the visual
-      // stroke into a filled outline. Fall back to 1px if there is no stroke.
-      // Use the item's own strokeWidth for plain paths/compounds; for Groups,
-      // offsetItem descends to each leaf which carries its own strokeWidth.
-      const amount = (item.strokeWidth ?? 0) / 2 || 1;
-      const result = offsetItem(item, amount, paper);
-      if (!result) continue;
-      const idx = item.index;
-      const layer = item.layer;
-      item.selected = false;
-      item.remove();
-      layer.insertChild(idx, result);
-      result.selected = true;
+    const outputs = new Map(items.map((item) => [item, []]));
+    if (keep && items.length > 1) outputs.delete(items.at(-1));
+    if (result) {
+      result.copyAttributes(bottom, true);
+      outputs.set(bottom, [moveFromProject(result, bottom.parent)]);
     }
+    replaceItems(outputs);
+    return true;
+  };
 
-    triggerUpdateImage();
-    deferUpdateButtonStates();
+  const performDivide = (paper) => {
+    const items = getPaintingSelected(paper);
+    if (items.length < 2) return false;
+    replaceItems(divideItems(items, paper));
+    return true;
+  };
+
+  const performCombine = (paper) => {
+    const roots = getTopLevelSelected(paper);
+    const leaves = roots.flatMap((item) => getLeafPaths(item, paper));
+    if (leaves.length < 2) return false;
+    const children = [];
+    for (const leaf of leaves) {
+      const path = pathInSpace(leaf, paper);
+      path.applyMatrix = true;
+      children.push(...(path.children ? path.removeChildren() : [path]));
+    }
+    const compound = new paper.CompoundPath({ children, insert: false });
+    compound.copyAttributes(leaves[0], true);
+    compound.fillRule = "evenodd";
+    const outputs = new Map(roots.map((item) => [item, []]));
+    outputs.set(roots[0], [moveFromProject(compound, roots[0].parent)]);
+    replaceItems(outputs);
+    return true;
+  };
+
+  const performRelease = (paper) => {
+    const roots = getTopLevelSelected(paper);
+    if (roots.length !== 1 || !(roots[0] instanceof paper.CompoundPath)) return false;
+    const compound = roots[0];
+    const children = compound.children.map((child) => {
+      const path = child.clone(false);
+      path.copyAttributes(compound, true);
+      path.transform(compound.matrix);
+      return path;
+    });
+    replaceItems(new Map([[compound, children]]));
+    return true;
   };
 
   // ── Open / Close ──────────────────────────────────────────────────────────
@@ -553,7 +309,6 @@ export default async function ({ addon, msg }) {
     const paper = await addon.tab.traps.getPaper();
 
     const paths = getOpenClosePaths(paper);
-
     if (!paths.length) return;
 
     for (const path of paths) {
@@ -631,27 +386,24 @@ export default async function ({ addon, msg }) {
     deferUpdateButtonStates();
   };
 
-  // ── Trigger scratch-paint undo snapshot ───────────────────────────────────
-  // Walks up the React fiber tree to call handleUpdateImage(), which commits
-  // the current paper.js canvas state to Redux and records an undo entry.
-  // Also refreshes the bounding-box handles, since a boolean op can resize them.
+  function getPaintEditorStateNode() {
+    const canvas = document.querySelector("[class*='paint-editor_canvas-container_']");
+    if (!canvas) return null;
+    let fiber = canvas[addon.tab.traps.getInternalKey(canvas)];
+    while (fiber && typeof fiber.stateNode?.handleUpdateImage !== "function") fiber = fiber.return;
+    return fiber?.stateNode ?? null;
+  }
+
   const triggerUpdateImage = () => {
-    const canvasContainer = document.querySelector("[class*='paint-editor_canvas-container_']");
-    if (!canvasContainer) return;
-    let fiber = canvasContainer[addon.tab.traps.getInternalKey(canvasContainer)];
-    while (fiber && typeof fiber.stateNode?.handleUpdateImage !== "function") {
-      fiber = fiber.return;
-    }
-    if (typeof fiber?.stateNode?.handleUpdateImage === "function") {
-      fiber.stateNode.handleUpdateImage();
-    }
+    const editor = getPaintEditorStateNode();
+    if (!editor) return;
+    editor.handleUpdateImage();
     // Same refresh mechanism scratch-paint uses after zooming.
     afterReduxRoundTrip(() => addon.tab.redux.dispatch({ type: "scratch-paint/select/REDRAW_SELECTION_BOX" }));
   };
 
   // ── Open/Close button in the mode-tools context bar ───────────────────
-  // Scratch's mode-tools bar beside Fill/Outline/Stroke changes with the
-  // active paint tool. Open/Close belongs in Reshape's Curved/Pointed group.
+  // Open/Close belongs to Reshape's Curved/Pointed group beside Fill and Outline.
 
   let modeToolsOCBtn = null; // <span role=button>
   let modeToolsOCIcon = null; // <img>
@@ -770,7 +522,7 @@ export default async function ({ addon, msg }) {
       if (inputGroupClasses.length) {
         booleanOpsGroup.classList.add(...inputGroupClasses);
         compoundGroup.classList.add(...inputGroupClasses);
-        expandGroup.classList.add(...inputGroupClasses);
+        offsetGroup.classList.add(...inputGroupClasses);
       }
       // Separates the boolean-set ops group and the compound group from the one after it.
       if (dashedBorderClass) {
@@ -779,9 +531,7 @@ export default async function ({ addon, msg }) {
       }
       if (disabledClass) modDisabledClass = disabledClass;
     },
-    onOverflowItemsMounted: () => {
-      deferUpdateButtonStates();
-    },
+    onOverflowItemsMounted: deferUpdateButtonStates,
     onReady: () => {
       // Cache the editor container. Re-query only when React replaces it.
       let editorContainer = null;
@@ -796,6 +546,13 @@ export default async function ({ addon, msg }) {
       document.addEventListener("keyup", (e) => {
         if (!addon.self.disabled && getEditorContainer()?.contains(e.target)) deferUpdateButtonStates();
       });
+      // Scratch can change the selection while keyboard focus is outside the editor.
+      addon.tab.redux.addEventListener("statechanged", ({ detail: { prev, next } }) => {
+        if (!addon.self.disabled && prev?.scratchPaint?.selectedItems !== next?.scratchPaint?.selectedItems) {
+          deferUpdateButtonStates();
+        }
+      });
+      addon.self.addEventListener("reenabled", deferUpdateButtonStates);
       updateButtonStates();
     },
   });
