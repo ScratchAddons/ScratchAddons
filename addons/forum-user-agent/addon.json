@@ -7,6 +7,14 @@
       "id": "usefulness"
     }
   ],
+  "settings": [
+    {
+      "id": "screenResolution",
+      "name": "Add Screen resolution",
+      "default": false,
+      "type": "boolean"
+    }
+  ],
   "userscripts": [
     {
       "url": "userscript.js",
