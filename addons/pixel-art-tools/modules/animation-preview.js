@@ -169,10 +169,7 @@ export function createAnimationPreview(addon, state, msg, console) {
     };
     updateToggle();
     toggleBtn.onclick = (e) => (
-      e.stopPropagation(),
-      (paused = !paused),
-      paused ? stopAnimation() : startAnimation(),
-      updateToggle()
+      e.stopPropagation(), (paused = !paused), paused ? stopAnimation() : startAnimation(), updateToggle()
     );
 
     // Export button
