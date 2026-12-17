@@ -244,7 +244,7 @@ export function createUIModule(addon, state, redux, msg, console) {
           const baseName = file.name.replace(/\.[^.]+$/, "");
           const newPalette = {
             id: `pal-${storage.randomId()}`,
-            name: baseName || `${msg("paletteTitle")} ${state.projectPalettes.length + 1}`,
+            name: storage.nextPaletteName(baseName),
             colors: parsed.slice(0, PALETTE_LIMIT),
           };
           state.projectPalettes.push(newPalette);

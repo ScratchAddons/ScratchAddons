@@ -4,7 +4,7 @@ import { createControlsModule } from "./modules/controls.js";
 import { createAnimationPreview } from "./modules/animation-preview.js";
 import { wrapAddCostumeWait } from "./modules/bitmap-loader.js";
 import { createTextToolScaler } from "./modules/text-tool-scaler.js";
-import { installRasterCropOverride } from "./modules/raster-crop-override.js";
+import { getDefaultSize } from "./modules/bitmap-size.js";
 import { installUpdateImageOverride } from "./modules/update-image-override.js";
 import { eventTarget as compactEditorEventTarget, isCompactEditorActive } from "../editor-compact/state-events.js";
 
@@ -35,14 +35,7 @@ export default async function ({ addon, msg, console }) {
     teardownVmListeners: null,
     selectedPaletteIndex: -1,
     editingPaletteIndex: -1,
-    pendingSize: { width: addon.settings.get("defaultWidth"), height: addon.settings.get("defaultHeight") },
-    // Rollback target if Scratch tries to auto-crop the bitmap smaller than the
-    // current pixel canvas during an update-image pass.
-    lastSafeSize: {
-      width: addon.settings.get("defaultWidth"),
-      height: addon.settings.get("defaultHeight"),
-    },
-    restoreSafeSizePending: false,
+    pendingSize: getDefaultSize(addon),
     brushButtons: null,
     controlsGroup: null,
     sizeControls: null,
@@ -57,7 +50,6 @@ export default async function ({ addon, msg, console }) {
     paletteMessage: null,
     toggleButton: null,
     animationPanel: null,
-    updateImageActive: false,
   };
 
   const redux = addon.tab.redux;
@@ -70,9 +62,8 @@ export default async function ({ addon, msg, console }) {
   const palette = createPaletteModule(addon, state, redux, msg, console);
   const animationPreview = createAnimationPreview(addon, state, msg, console);
   const controls = createControlsModule(addon, state, redux, msg, canvasAdjuster, palette, animationPreview, paper);
-  const textToolScaler = createTextToolScaler(addon, paper);
-  installRasterCropOverride(addon, state, paper);
-  installUpdateImageOverride(addon, state, paper);
+  const textToolScaler = createTextToolScaler(addon, state, paper);
+  installUpdateImageOverride(addon, state);
 
   // Main Redux event handler for paint events
   redux.addEventListener("statechanged", ({ detail }) => {
@@ -130,6 +121,6 @@ export default async function ({ addon, msg, console }) {
   textToolScaler.onModeChanged(redux.state.scratchPaint?.mode);
 
   setTimeout(() => {
-    vm.addCostume = wrapAddCostumeWait(addon, vm.addCostume, canvasAdjuster, state);
+    vm.addCostume = wrapAddCostumeWait(addon, vm.addCostume, state);
   }, 100);
 }

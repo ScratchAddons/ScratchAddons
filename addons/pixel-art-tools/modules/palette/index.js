@@ -22,9 +22,9 @@ export function createPaletteModule(addon, state, redux, msg, console) {
   ui.setStorage(storage);
 
   /** @returns {PixelArtPalette} */
-  const createPalette = (name) => ({
+  const createPalette = () => ({
     id: `pal-${storage.randomId()}`,
-    name: name || `${msg("paletteTitle")} ${state.projectPalettes.length + 1}`,
+    name: storage.nextPaletteName(),
     colors: [],
   });
 

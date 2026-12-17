@@ -13,6 +13,15 @@ const COSTUME_MAGIC = " // _pixel_art_palette_costume";
 export function createStorageModule(addon, vm, runtime, msg, state, ui) {
   const randomId = () => Math.random().toString(36).slice(2, 10);
 
+  const nextPaletteName = (fileName) => {
+    const names = new Set(state.projectPalettes.map((palette) => palette.name));
+    if (fileName && !names.has(fileName)) return fileName;
+    const base = fileName || msg("paletteTitle");
+    let index = 1;
+    while (names.has(`${base} ${index}`)) index++;
+    return `${base} ${index}`;
+  };
+
   const parseComment = (text, magic) => {
     const line = text?.split("\n").find((l) => l.trim().endsWith(magic));
     try {
@@ -166,6 +175,7 @@ export function createStorageModule(addon, vm, runtime, msg, state, ui) {
     loadMappings,
     writeMappings,
     handleDeletePalette,
+    nextPaletteName,
     randomId,
   };
 }

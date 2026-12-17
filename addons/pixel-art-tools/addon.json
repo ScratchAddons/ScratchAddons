@@ -39,18 +39,20 @@
   "settings": [
     {
       "name": "Default width",
+      "description": "Odd numbers are automatically rounded up to the next even number.",
       "id": "defaultWidth",
       "type": "integer",
       "default": 32,
-      "min": 1,
+      "min": 2,
       "max": 480
     },
     {
       "name": "Default height",
+      "description": "Odd numbers are automatically rounded up to the next even number.",
       "id": "defaultHeight",
       "type": "integer",
       "default": 32,
-      "min": 1,
+      "min": 2,
       "max": 360
     },
     {

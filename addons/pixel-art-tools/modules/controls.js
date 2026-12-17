@@ -1,3 +1,4 @@
+import { evenSize, getBitmapSize, getDefaultSize, MAX_SIZE } from "./bitmap-size.js";
 import { createElement as el } from "./create-element.js";
 import { COSTUME_LIST_SELECTOR, getSelectedCostume } from "./selected-costume.js";
 
@@ -21,7 +22,6 @@ export function createControlsModule(
   let lastCostumeKey = null;
   let lastCostume = null;
   let lastTarget = null;
-  let sizeDirty = false;
 
   const isBitmap = () => redux.state.scratchPaint?.format?.startsWith("BITMAP");
   const isCostumeEditorActive = () =>
@@ -33,11 +33,15 @@ export function createControlsModule(
     const target = addon.tab.traps.vm.editingTarget;
     const costume = getSelectedCostume(target);
     if (!costume?.size) return { target, costume, key: null, size: null };
-    // Scratch reports resolution-1 bitmaps at half the pixel dimensions we want
-    // to use as the pixel-mode canvas baseline, so normalize them here.
-    const mul = costume.bitmapResolution === 1 ? 2 : 1;
-    const size = { width: Math.round(costume.size[0] * mul), height: Math.round(costume.size[1] * mul) };
-    const key = `${costume.md5}:${size.width}:${size.height}`;
+    const scale = costume.bitmapResolution === 1 ? 2 : 1;
+    const [width, height] = costume.size;
+    const { rotationCenterX = width / 2, rotationCenterY = height / 2 } = costume;
+    const key = `${costume.md5}:${width}:${height}:${rotationCenterX}:${rotationCenterY}:${scale}`;
+    // Scratch uses a 1x1 placeholder for empty bitmaps.
+    const size =
+      width === 1 && height === 1 && !rotationCenterX && !rotationCenterY
+        ? { width, height }
+        : getBitmapSize(width * scale, height * scale, rotationCenterX * scale, rotationCenterY * scale);
     return { target, costume, key, size };
   };
 
@@ -68,7 +72,6 @@ export function createControlsModule(
     if (state.enabled === enabled) return;
     updatePixelModeState(enabled);
     if (enabled) {
-      state.lastSafeSize = { width: state.pendingSize.width, height: state.pendingSize.height };
       canvasAdjuster.enable(state.pendingSize.width, state.pendingSize.height, { fitView: true });
       redux.dispatch({ type: "scratch-paint/brush-mode/CHANGE_BIT_BRUSH_SIZE", brushSize: 1 });
       updateBrushSelection(1);
@@ -95,19 +98,13 @@ export function createControlsModule(
     }
   };
 
-  const computeDesiredSize = (size) => {
-    return size
-      ? { width: Math.max(1, size.width), height: Math.max(1, size.height) }
-      : { width: addon.settings.get("defaultWidth"), height: addon.settings.get("defaultHeight") };
-  };
-
   const applySizeToInputs = (width, height) => {
-    Object.assign(state.pendingSize, { width, height });
+    state.pendingSize = { width, height };
     if (state.widthInput) state.widthInput.value = width;
     if (state.heightInput) state.heightInput.value = height;
   };
 
-  const updatePixelModeVisibility = () => {
+  const updatePixelModeVisibility = (fromTargetsUpdate = false) => {
     if (!state.controlsGroup) return;
     if (addon.self.disabled || !isCostumeEditorActive() || !canvasAdjuster.isReady()) {
       canvasAdjuster.disable();
@@ -119,6 +116,7 @@ export function createControlsModule(
     state.controlsGroup.classList.toggle("sa-pixel-art-hidden", !bitmap);
 
     if (!bitmap) {
+      lastCostume = null;
       if (state.enabled) {
         updatePixelModeState(false);
         canvasAdjuster.disable();
@@ -128,45 +126,32 @@ export function createControlsModule(
     }
 
     const { target, costume, key, size } = getCostumeInfo();
-    if (!costume) return;
+    // Conversion is asynchronous. The VM still reports SVG bounds until
+    // it has encoded the bitmap, including its new pixel-space origin.
+    if (!costume || costume.dataFormat === "svg") return;
     const selectionChanged = costume !== lastCostume || target !== lastTarget;
-    const costumeDataChanged = key && key !== lastCostumeKey;
-    lastCostume = costume;
-    lastTarget = target;
-    lastCostumeKey = key;
+    const previousSize = state.pendingSize;
+    // updateBitmap changes the origin synchronously but encodes the size
+    // asynchronously. Don't combine a new origin with the previous dimensions
+    // when Scratch dispatches a view update in between.
+    if (selectionChanged || (fromTargetsUpdate && key !== lastCostumeKey)) {
+      lastCostume = costume;
+      lastTarget = target;
+      lastCostumeKey = key;
+      const desired = size || getDefaultSize(addon);
+      applySizeToInputs(desired.width, desired.height);
+    }
 
-    if (selectionChanged) state.restoreSafeSizePending = false;
-    if (state.restoreSafeSizePending && state.lastSafeSize) {
-      // raster-crop-override can request a one-shot rollback to the last safe
-      // applied size if Scratch tries to auto-shrink the canvas around content.
-      state.restoreSafeSizePending = false;
-      const { width, height } = state.lastSafeSize;
-      applySizeToInputs(width, height);
-      if (state.enabled) {
-        canvasAdjuster.enable(width, height);
-      }
-    } else {
-      // The VM publishes updated dimensions after encoding. Refresh the
-      // artboard on those updates without disturbing the user's view.
-      if (selectionChanged || costumeDataChanged) {
-        const desired = computeDesiredSize(size);
-        applySizeToInputs(desired.width, desired.height);
-        sizeDirty = false;
-      }
+    if (state.pixelModeDesired && !state.enabled) {
+      setPixelMode(true);
+      return;
+    }
 
-      if (state.pixelModeDesired && !state.enabled) {
-        setPixelMode(true);
-        return;
-      }
-
-      if (state.enabled) {
-        const { width, height } = state.pendingSize;
-        const sizeChanged = width !== state.lastSafeSize.width || height !== state.lastSafeSize.height;
-        // Scratch keeps the view between costumes on the same sprite. Fit
-        // and center the destination only when its artboard size differs.
-        canvasAdjuster.enable(width, height, { fitView: selectionChanged && sizeChanged });
-        state.lastSafeSize = { width, height };
-      }
+    if (state.enabled) {
+      const { width, height } = state.pendingSize;
+      const sizeChanged = width !== previousSize.width || height !== previousSize.height;
+      // Keep the user's zoom and pan when switching between equal-sized costumes.
+      canvasAdjuster.enable(width, height, { fitView: selectionChanged && sizeChanged });
     }
   };
 
@@ -175,8 +160,13 @@ export function createControlsModule(
     // properties. Only refresh for costume changes while the editor is mounted.
     if (addon.self.disabled || !isCostumeEditorActive() || !isBitmap() || !canvasAdjuster.isReady()) return;
     const { target, costume, key } = getCostumeInfo();
-    if (state.restoreSafeSizePending || costume !== lastCostume || target !== lastTarget || key !== lastCostumeKey) {
-      updatePixelModeVisibility();
+    if (
+      costume !== lastCostume ||
+      target !== lastTarget ||
+      key !== lastCostumeKey ||
+      (state.pixelModeDesired && !state.enabled)
+    ) {
+      updatePixelModeVisibility(true);
     }
   };
 
@@ -184,51 +174,33 @@ export function createControlsModule(
     const input = el("input", {
       type: "number",
       min: "2",
-      max: "1024",
+      max: String(MAX_SIZE[dimension]),
       step: "2",
       value: state.pendingSize[dimension],
       className: addon.tab.scratchClass("input_input-form", "input_input-small"),
     });
 
-    const normalizeAndStore = () => {
-      if (input.value === "") {
-        sizeDirty = true;
-        return;
-      }
-      const parsed = Number(input.value);
-      if (!Number.isFinite(parsed)) return;
-      state.pendingSize[dimension] = parsed;
-      sizeDirty = true;
-    };
-
     const commitSizeIfDirty = () => {
-      if (!sizeDirty) return;
-      sizeDirty = false;
-      if (input.value === "") {
+      // Keep incomplete edits out of the active canvas and the save path.
+      if (input.value === "" || +input.value === state.pendingSize[dimension]) {
         input.value = state.pendingSize[dimension];
         return;
       }
-      let value = Math.max(1, Math.min(1024, +input.value || 1));
-      // Let users type freely, then snap on commit so the stored half-size stays valid.
-      // Scratch stores these bitmap costumes at half the pixel-mode canvas size.
-      // That means the visible canvas dimensions must stay even, otherwise the
-      // stored costume size would need fractional halving that Scratch cannot represent.
-      if (state.enabled && isBitmap() && value % 2 === 1) value = Math.min(1024, value + 1);
-      state.pendingSize[dimension] = value;
+      const value = evenSize(+input.value, MAX_SIZE[dimension]);
       input.value = value;
-      lastCostumeKey = getCostumeInfo().key;
+      if (value === state.pendingSize[dimension]) return;
+      state.pendingSize[dimension] = value;
       if (state.enabled) {
-        canvasAdjuster.enable(state.pendingSize.width, state.pendingSize.height);
-        state.lastSafeSize = { width: state.pendingSize.width, height: state.pendingSize.height };
         if (isBitmap() && typeof paper?.tool?.onUpdateImage === "function") {
-          // Capture the current costume immediately; deferring this could commit
-          // the resize to a different costume if the user switches in the meantime.
+          // Save synchronously so a quick switch can't resize a different costume.
           paper.tool.onUpdateImage();
         }
+        const { width, height } = state.pendingSize;
+        applySizeToInputs(width, height);
+        canvasAdjuster.enable(width, height);
       }
     };
 
-    input.oninput = normalizeAndStore;
     input.onchange = commitSizeIfDirty;
     input.onblur = commitSizeIfDirty;
     input.onkeydown = (e) => {

@@ -21,8 +21,6 @@
  * @property {number} selectedPaletteIndex
  * @property {number} editingPaletteIndex
  * @property {PixelArtSize} pendingSize
- * @property {PixelArtSize} lastSafeSize
- * @property {boolean} restoreSafeSizePending
  * @property {HTMLElement | null} brushButtons
  * @property {HTMLElement | null} controlsGroup
  * @property {HTMLElement | null} sizeControls
@@ -42,7 +40,6 @@
  * @property {string | null} selectedPaletteId
  * @property {Promise<HTMLElement> | null} palettePanelReady
  * @property {(() => void) | null} teardownVmListeners
- * @property {boolean} updateImageActive
  */
 
 export {};

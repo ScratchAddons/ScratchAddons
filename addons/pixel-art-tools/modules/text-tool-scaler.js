@@ -2,11 +2,11 @@ const DEFAULT_FONT_SIZE = 40;
 const LEADING_RATIO = 46.15 / DEFAULT_FONT_SIZE;
 const DEFAULT_SIZE = { width: 480, height: 360 };
 
-export function createTextToolScaler(addon, paper) {
+export function createTextToolScaler(addon, state, paper) {
   const patchedConstructors = new WeakSet();
   let baseZoom = null;
   let activationHookInstalled = false;
-  let dynamicPadding = 8;
+  const isPixelText = (tool) => state.enabled && !addon.self.disabled && tool.isBitmap;
 
   const getCanvasSize = () => {
     const outlineLayer = paper.project.layers.find((l) => l?.data?.isOutlineLayer);
@@ -44,21 +44,16 @@ export function createTextToolScaler(addon, paper) {
     if (typeof origBegin !== "function") return;
 
     ctor.prototype.beginTextEdit = function (textBox) {
+      if (!isPixelText(this)) return origBegin.call(this, textBox);
       if (
-        !addon.self.disabled &&
         textBox &&
         Math.round(textBox.fontSize) === DEFAULT_FONT_SIZE &&
-        (!textBox.content || textBox.content === "") &&
+        !textBox.content &&
         !textBox.data?.saPixelArtTextScaled
       ) {
         const nextSize = computeFontSize();
         textBox.data = textBox.data || {};
         textBox.data.saPixelArtTextScaled = true;
-        const paddingScale = Math.max(0.2, nextSize / DEFAULT_FONT_SIZE);
-        dynamicPadding = Math.max(2, Math.min(8, Math.round(8 * paddingScale)));
-        try {
-          Object.defineProperty(ctor, "TEXT_PADDING", { configurable: true, get: () => dynamicPadding });
-        } catch {}
         if (Math.round(nextSize) !== Math.round(textBox.fontSize)) {
           textBox.fontSize = nextSize;
           textBox.leading = nextSize * LEADING_RATIO;
@@ -66,24 +61,35 @@ export function createTextToolScaler(addon, paper) {
         }
       }
       const result = origBegin.call(this, textBox);
-      const t = this;
       setTimeout(() => {
-        if (!textBox?.data?.saPixelArtTextScaled) return;
+        if (!isPixelText(this) || this.textBox !== textBox || !textBox?.data?.saPixelArtTextScaled) return;
         void textBox.bounds;
         void textBox.internalBounds;
-        applyGuideStyle(t?.guide, textBox.fontSize);
+        applyGuideStyle(this.guide, textBox.fontSize);
         paper.view?.update?.();
       }, 0);
       return result;
     };
 
-    if (!ctor.__saScaledGuide && origResize) {
+    if (origResize) {
       ctor.prototype.resizeGuide = function (...args) {
-        const res = origResize.apply(this, args);
-        applyGuideStyle(this.guide, this.textBox?.fontSize);
-        return res;
+        if (!isPixelText(this) || !this.textBox?.data?.saPixelArtTextScaled) return origResize.apply(this, args);
+        // Bitmap and vector text share a constructor. Only change the static
+        // padding while Scratch builds the guide for this pixel-mode text.
+        const padding = Object.getOwnPropertyDescriptor(ctor, "TEXT_PADDING");
+        const fontSize = this.textBox.fontSize;
+        try {
+          if (padding?.configurable) {
+            const value = Math.max(2, Math.round((8 * fontSize) / DEFAULT_FONT_SIZE));
+            Object.defineProperty(ctor, "TEXT_PADDING", { configurable: true, value });
+          }
+          const result = origResize.apply(this, args);
+          applyGuideStyle(this.guide, fontSize);
+          return result;
+        } finally {
+          if (padding?.configurable) Object.defineProperty(ctor, "TEXT_PADDING", padding);
+        }
       };
-      ctor.__saScaledGuide = true;
     }
 
     patchedConstructors.add(ctor);

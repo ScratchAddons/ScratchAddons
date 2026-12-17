@@ -1,6 +1,36 @@
 import { bindFloatingPanel } from "./floating-panel.js";
 import { createElement as el } from "./create-element.js";
 
+// Runs inside the bundled gif.js worker. Its color key normally makes the
+// closest *used* color transparent, which can erase opaque artwork. Reserve
+// an index after quantization and assign it from the source alpha instead.
+function installGifTransparency(GIFEncoder) {
+  const analyzePixels = GIFEncoder.prototype.analyzePixels;
+  GIFEncoder.prototype.analyzePixels = function () {
+    analyzePixels.call(this);
+    const pixels = this.indexedPixels;
+    const transparent = (i) => this.image[4 * i + 3] < 128;
+    const counts = new Uint32Array(256);
+    for (let i = 0; i < pixels.length; i++) {
+      if (!transparent(i)) counts[pixels[i]]++;
+    }
+    const index = counts.indexOf(Math.min(...counts));
+    // If all 256 colors are in use, merge the rarest into its nearest neighbor.
+    let replacement;
+    if (counts[index]) {
+      this.usedEntry[index] = false;
+      replacement = this.findClosestRGB(...this.colorTab.slice(index * 3, index * 3 + 3), true);
+    }
+    for (let i = 0; i < pixels.length; i++) {
+      if (transparent(i)) pixels[i] = index;
+      else if (pixels[i] === index) pixels[i] = replacement;
+    }
+    // gif.js also sets disposal to restore the background between frames.
+    this.transparent = 0;
+    this.transIndex = index;
+  };
+}
+
 /** @typedef {import("./types.js").PixelArtState} PixelArtState */
 
 /**
@@ -21,10 +51,18 @@ export function createAnimationPreview(addon, state, msg, console) {
   let workerUrl;
   const getWorkerUrl = async () => {
     if (workerUrl) return workerUrl;
-    return (workerUrl = await fetch(addon.self.dir + "/../../../libraries/thirdparty/cs/gif.worker.js")
-      .then((r) => r.text())
-      .then((t) => URL.createObjectURL(new Blob([t], { type: "application/javascript" })))
-      .catch(() => addon.self.dir + "/../../../libraries/thirdparty/cs/gif.worker.js"));
+    const response = await fetch(addon.self.dir + "/../../../libraries/thirdparty/cs/gif.worker.js");
+    if (!response.ok) throw new Error(`Could not load GIF worker (${response.status})`);
+    // gif.js 0.2.0 is a Browserify bundle whose module 1 exports GIFEncoder.
+    const source = [
+      "const loadModule = ",
+      await response.text(),
+      "\n(",
+      installGifTransparency.toString(),
+      ")(loadModule(1));",
+    ];
+    workerUrl = URL.createObjectURL(new Blob(source, { type: "application/javascript" }));
+    return workerUrl;
   };
 
   const getCostumeImages = () => [
@@ -47,9 +85,8 @@ export function createAnimationPreview(addon, state, msg, console) {
     return images.map((img) => {
       ctx.clearRect(0, 0, width, height);
       ctx.drawImage(img, 0, 0, width, height);
-      const frame = el("canvas", { width, height });
-      frame.getContext("2d").drawImage(canvas, 0, 0);
-      return frame;
+      // Pass RGBA directly. gif.js flattens canvas elements onto a background.
+      return ctx.getImageData(0, 0, width, height);
     });
   };
 
@@ -132,7 +169,10 @@ export function createAnimationPreview(addon, state, msg, console) {
     };
     updateToggle();
     toggleBtn.onclick = (e) => (
-      e.stopPropagation(), (paused = !paused), paused ? stopAnimation() : startAnimation(), updateToggle()
+      e.stopPropagation(),
+      (paused = !paused),
+      paused ? stopAnimation() : startAnimation(),
+      updateToggle()
     );
 
     // Export button
@@ -227,18 +267,22 @@ export function createAnimationPreview(addon, state, msg, console) {
     state.animationPanel = panel;
     show();
 
-    // Floating position
+    // A hidden palette has zero height. Measure it again when pixel mode
+    // reveals it, without moving a preview the user has dragged elsewhere.
+    const palette = state.palettePanel;
+    const positionBelowPalette = () => {
+      if (panel.style.left !== "auto") return;
+      const floating = palette.dataset.floating === "true" && palette.parentElement === panel.parentElement;
+      panel.style.top = `${floating ? palette.offsetTop + palette.offsetHeight + 10 : 10}px`;
+    };
+    new ResizeObserver(positionBelowPalette).observe(palette);
     const updateFloat = () => {
       const host = document.querySelector("[class*='paper-canvas_paper-canvas']")?.parentElement;
       if (!host) return;
       panel.dataset.floating = "true";
       if (panel.parentElement !== host) host.appendChild(panel);
-      const palette = state.palettePanel;
-      const top =
-        palette?.dataset?.floating === "true" && palette.parentElement === host
-          ? (palette.offsetTop || 0) + (palette.offsetHeight || 0) + 10
-          : 10;
-      Object.assign(panel.style, { right: "10px", top: `${top}px`, left: "auto" });
+      Object.assign(panel.style, { right: "10px", left: "auto" });
+      positionBelowPalette();
     };
     bindFloatingPanel(addon, panel, header, updateFloat);
     updateFloat();

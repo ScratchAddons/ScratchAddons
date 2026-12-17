@@ -21,7 +21,7 @@ export function createCanvasAdjuster(addon, paper) {
   };
 
   let adjustedProject = null;
-  const clickHiderViews = new WeakSet();
+  const boundViews = new WeakSet();
   let originalBg = null,
     originalOutline = null,
     bgCenter = null,
@@ -191,10 +191,55 @@ export function createCanvasAdjuster(addon, paper) {
     if (paper.tool) wrapToolOnce(paper.tool);
   }
 
-  const installClickHider = () => {
+  // Scratch assumes a fixed ratio between pointer movement and workspace
+  // units. The thumb actually represents the current view at any zoom.
+  const startScrollbarDrag = (event) => {
+    if (addon.self.disabled || !getAllowedRect() || event.button > 0) return;
+    const thumb = event.target.closest('[class*="scrollable-canvas_"][class*="-scrollbar-hitbox_"]');
+    if (!thumb) return;
+    const horizontal = thumb.className.includes("horizontal");
+    const dimension = horizontal ? "width" : "height";
+    const edge = horizontal ? "left" : "top";
+    const coordinate = horizontal ? "clientX" : "clientY";
+    const trackLength = thumb.parentElement.getBoundingClientRect()[dimension];
+    // Scratch positions and sizes the thumb in percentages. Measuring the
+    // rendered thumb magnifies subpixel rounding over a long, zoomed-in drag.
+    const length = parseFloat(thumb.style[dimension]) / 100;
+    const start = parseFloat(thumb.style[edge]) / 100;
+    if (!trackLength || !length || !Number.isFinite(start)) return;
     const view = paper.view;
-    if (clickHiderViews.has(view)) return;
-    clickHiderViews.add(view);
+    const workspaceLength = view.bounds[dimension] / length;
+    const initial = view.center.clone();
+    const pointer = (e) => (e.touches?.[0] || e)[coordinate];
+    const down = pointer(event);
+    const move = (e) => {
+      if (addon.self.disabled || view !== paper.view || !getAllowedRect()) return stop();
+      const delta = (pointer(e) - down) / trackLength;
+      const offset = Math.max(0, Math.min(1 - length, start + delta));
+      const distance = (offset - start) * workspaceLength;
+      view.center = initial.add(horizontal ? [distance, 0] : [0, distance]);
+      addon.tab.redux.dispatch({ type: "scratch-paint/view/UPDATE_VIEW_BOUNDS", viewBounds: view.matrix.clone() });
+      e.preventDefault();
+    };
+    const drag = new AbortController();
+    const { signal } = drag;
+    const stop = () => drag.abort();
+    event.preventDefault();
+    event.stopPropagation();
+    window.addEventListener("mousemove", move, { signal });
+    window.addEventListener("touchmove", move, { signal, passive: false });
+    for (const type of ["mouseup", "touchend", "touchcancel", "blur"]) {
+      window.addEventListener(type, stop, { signal });
+    }
+  };
+
+  const installViewHandlers = () => {
+    const view = paper.view;
+    if (boundViews.has(view)) return;
+    boundViews.add(view);
+    const host = view.element.parentElement;
+    host.addEventListener("mousedown", startScrollbarDrag, true);
+    host.addEventListener("touchstart", startScrollbarDrag, { capture: true, passive: false });
     const setHelpers = (visible) =>
       getGuideLayer()?.children.forEach((ch) => ch?.data?.isHelperItem && (ch.visible = visible));
 
@@ -254,7 +299,7 @@ export function createCanvasAdjuster(addon, paper) {
     if (canReuse && !forceRebuild) {
       ensureLayerOrder();
       installToolGate();
-      installClickHider();
+      installViewHandlers();
       if (options.fitView) fitViewToArtboard(w, h);
       return;
     }
@@ -292,7 +337,7 @@ export function createCanvasAdjuster(addon, paper) {
 
     ensureLayerOrder();
     installToolGate();
-    installClickHider();
+    installViewHandlers();
     installPaperColorListener();
     if (options.fitView) fitViewToArtboard(w, h);
   };
