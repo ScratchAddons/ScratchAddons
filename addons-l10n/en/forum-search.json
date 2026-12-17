@@ -1,6 +1,6 @@
 {
   "forum-search/loading": "Loading...",
-  "forum-search/error": "Error loading from ScratchDB!",
+  "forum-search/error": "Error loading from Scrabase!",
   "forum-search/none": "Your search returned no results",
   "forum-search/username": "Username:",
   "forum-search/posts-here": "User Posts Here",
