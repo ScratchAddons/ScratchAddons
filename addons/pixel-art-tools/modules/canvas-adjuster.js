@@ -119,6 +119,12 @@ export function createCanvasAdjuster(addon, paper) {
       if (Number.isFinite(zoom) && zoom > 0) {
         view.zoom = zoom;
         if (outlineCenter) view.center = outlineCenter.clone();
+        // Directly setting Paper's zoom bypasses Scratch Paint's resizeCrosshair.
+        // Keep both the centre mark and the drag guide at 16 screen pixels.
+        for (const layer of [getBgLayer(), getLayer("isDragCrosshairLayer")]) {
+          const crosshair = layer?.dragCrosshair;
+          if (crosshair?.bounds.width) crosshair.scale(16 / (crosshair.bounds.width * zoom));
+        }
         view.update?.();
         addon.tab.redux.dispatch({ type: "scratch-paint/view/UPDATE_VIEW_BOUNDS", viewBounds: view.matrix.clone() });
       }
@@ -317,7 +323,8 @@ export function createCanvasAdjuster(addon, paper) {
     lastChecker = g;
     lastEnabledSize = { width: w, height: h };
     g.position = bgCenter;
-    bg.addChild(g);
+    // Keep Scratch's centre mark above the replacement checkerboard.
+    g.insertAbove(originalBg);
     bg.bitmapBackground = g;
     if (bg.vectorBackground) bg.vectorBackground.visible = false;
 

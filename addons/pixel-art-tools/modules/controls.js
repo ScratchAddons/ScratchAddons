@@ -22,6 +22,7 @@ export function createControlsModule(
   let lastCostumeKey = null;
   let lastCostume = null;
   let lastTarget = null;
+  let resizePending = false;
 
   const isBitmap = () => redux.state.scratchPaint?.format?.startsWith("BITMAP");
   const isCostumeEditorActive = () =>
@@ -37,15 +38,16 @@ export function createControlsModule(
     const [width, height] = costume.size;
     const { rotationCenterX = width / 2, rotationCenterY = height / 2 } = costume;
     const key = `${costume.md5}:${width}:${height}:${rotationCenterX}:${rotationCenterY}:${scale}`;
-    // Scratch uses a 1x1 placeholder for empty bitmaps.
+    // A real one-pixel drawing can have the same dimensions and origin.
     const size =
-      width === 1 && height === 1 && !rotationCenterX && !rotationCenterY
-        ? { width, height }
+      width === 1 && height === 1 && state.emptyBitmaps.has(costume)
+        ? getDefaultSize(addon)
         : getBitmapSize(width * scale, height * scale, rotationCenterX * scale, rotationCenterY * scale);
     return { target, costume, key, size };
   };
 
   const updatePixelModeState = (enabled) => {
+    resizePending = false;
     state.enabled = enabled;
     document.body.classList.toggle("sa-pixel-art-mode-active", enabled);
     Object.assign(state.controlsGroup.dataset, { enabled });
@@ -130,6 +132,7 @@ export function createControlsModule(
     // it has encoded the bitmap, including its new pixel-space origin.
     if (!costume || costume.dataFormat === "svg") return;
     const selectionChanged = costume !== lastCostume || target !== lastTarget;
+    if (selectionChanged) resizePending = false;
     const previousSize = state.pendingSize;
     // updateBitmap changes the origin synchronously but encodes the size
     // asynchronously. Don't combine a new origin with the previous dimensions
@@ -139,7 +142,11 @@ export function createControlsModule(
       lastTarget = target;
       lastCostumeKey = key;
       const desired = size || getDefaultSize(addon);
-      applySizeToInputs(desired.width, desired.height);
+      // The first dimension's PNG may finish encoding while the user is
+      // typing in the second input. Don't overwrite that uncommitted edit.
+      if (!resizePending || desired.width !== previousSize.width || desired.height !== previousSize.height) {
+        applySizeToInputs(desired.width, desired.height);
+      }
     }
 
     if (state.pixelModeDesired && !state.enabled) {
@@ -191,6 +198,7 @@ export function createControlsModule(
       if (value === state.pendingSize[dimension]) return;
       state.pendingSize[dimension] = value;
       if (state.enabled) {
+        resizePending = true;
         if (isBitmap() && typeof paper?.tool?.onUpdateImage === "function") {
           // Save synchronously so a quick switch can't resize a different costume.
           paper.tool.onUpdateImage();
@@ -250,6 +258,14 @@ export function createControlsModule(
     const widthInput = createInput("width");
     const heightInput = createInput("height");
     sizeDiv.append(widthInput, el("span", {}, ["x"]), heightInput);
+    // Save each dimension immediately, but fit only once when the user
+    // leaves the pair of inputs (including pressing Enter).
+    sizeDiv.addEventListener("focusout", (event) => {
+      if (!resizePending || sizeDiv.contains(event.relatedTarget)) return;
+      resizePending = false;
+      const { width, height } = state.pendingSize;
+      canvasAdjuster.enable(width, height, { fitView: true });
+    });
 
     wrapper.append(sizeDiv, el("div", { className: "sa-pixel-art-toggle-wrapper" }, [toggle]));
     Object.assign(state, {

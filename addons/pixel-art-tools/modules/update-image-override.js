@@ -11,6 +11,11 @@ export function installUpdateImageOverride(addon, state) {
   const original = vm.updateBitmap;
   vm.updateBitmap = function (index, image, centerX, centerY, resolution) {
     const costume = this.editingTarget?.sprite.costumes[index];
+    // Paint sends a transparent pixel for a blank conversion. Remember it
+    // before the VM encodes the PNG, even when pixel mode is still off.
+    const empty = image.width === 1 && image.height === 1 && image.data[3] === 0;
+    if (costume && empty) state.emptyBitmaps.add(costume);
+    else state.emptyBitmaps.delete(costume);
     if (
       addon.self.disabled ||
       !state.enabled ||
@@ -25,7 +30,6 @@ export function installUpdateImageOverride(addon, state) {
     // Scratch Paint has already composited any floating selection, shape or
     // text into this image and trimmed transparent margins. Restore the
     // margins here so we keep the selection and its position in the costume.
-    const empty = image.width === 1 && image.height === 1 && image.data[3] === 0;
     const required = getBitmapSize(image.width, image.height, centerX, centerY);
     const width = empty ? state.pendingSize.width : Math.max(state.pendingSize.width, required.width);
     const height = empty ? state.pendingSize.height : Math.max(state.pendingSize.height, required.height);

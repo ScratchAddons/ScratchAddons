@@ -36,6 +36,7 @@ export default async function ({ addon, msg, console }) {
     selectedPaletteIndex: -1,
     editingPaletteIndex: -1,
     pendingSize: getDefaultSize(addon),
+    emptyBitmaps: new WeakSet(),
     brushButtons: null,
     controlsGroup: null,
     sizeControls: null,

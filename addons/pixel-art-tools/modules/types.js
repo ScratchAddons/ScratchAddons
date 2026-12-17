@@ -21,6 +21,7 @@
  * @property {number} selectedPaletteIndex
  * @property {number} editingPaletteIndex
  * @property {PixelArtSize} pendingSize
+ * @property {WeakSet<object>} emptyBitmaps
  * @property {HTMLElement | null} brushButtons
  * @property {HTMLElement | null} controlsGroup
  * @property {HTMLElement | null} sizeControls
