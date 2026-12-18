@@ -186,7 +186,7 @@ const injectWorkspace = (ScratchBlocks) => {
       id: "sa-blocks",
       xml:
         "<category" +
-        ` name="${escapeHTML(scratchAddons.l10n.get("_general/blocks/sa-category", null, "Debugger"))}"` +
+        ` name="${escapeHTML(scratchAddons.l10n.get("_general/blocks/debugger-addon-category", null, "Debugger"))}"` +
         ' toolboxitemid="sa-blocks"' +
         ' colour="#ff7b26"' +
         ' secondaryColour="#ff7b26"' +
