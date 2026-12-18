@@ -85,6 +85,5 @@
     }
   ],
   "tags": ["editor", "easterEgg"],
-  "relatedAddons": ["cat-blocks"],
   "libraries": ["scratch-gui", "scratch-render"]
 }
