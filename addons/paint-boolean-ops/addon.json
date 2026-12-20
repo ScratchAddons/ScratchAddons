@@ -1,6 +1,6 @@
 {
   "name": "Boolean shape operations",
-  "description": "Adds shape operations to the vector costume editor: Unite, Subtract, Intersect, Combine/Release, Offset, Sticker border, and Outline Stroke.",
+  "description": "Adds shape operations to the vector costume editor: Unite, Subtract, Intersect, Combine/Release, Offset, Sticker Border, and Outline Stroke.",
   "info": [
     {
       "type": "info",
@@ -9,7 +9,7 @@
     },
     {
       "type": "info",
-      "text": "Cut with the front shape, including its outline. Hold Shift to cut only the back shape, or Alt (Option on Mac) to keep the cutters.",
+      "text": "\"Subtract\" uses the front shape, including its outline, to cut a hole through every selected shape below it. Hold Shift to cut only the back shape, or Alt (Option on macOS) to keep the cutting shapes.",
       "id": "infoSubtract"
     },
     {
@@ -24,7 +24,7 @@
     },
     {
       "type": "info",
-      "text": "\"Offset\" grows or shrinks edges. Choose \"Sticker border\" to add a coloured backing. Adjust the preview and close the panel to apply. In the Outline colour picker, \"Outline Stroke\" turns a solid outline into an editable filled shape.",
+      "text": "\"Offset\" grows or shrinks shapes. Choose \"Sticker Border\" to add a coloured backing. Click Done to apply or press Escape to cancel. In the Outline colour picker, \"Outline Stroke\" turns a solid outline into an editable filled shape.",
       "id": "infoOffset"
     },
     {

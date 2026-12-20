@@ -1,5 +1,6 @@
 import { dataToPaperItem } from "../../libraries/thirdparty/cs/paper-vector-offset-client.min.js";
 import { insertionAnchor } from "./painted-union.js";
+import { PaintOperationError } from "./paint-errors.js";
 import {
   cornerOptions,
   createFillJob,
@@ -10,7 +11,6 @@ import {
 const PREVIEW_TOLERANCE = 0.25;
 
 export const referenceRadius = (item) => {
-  if (!item) return null;
   const radius = Math.min(item.bounds.width, item.bounds.height) / 2;
   return Number.isFinite(radius) && radius > 0 ? radius : null;
 };
@@ -24,6 +24,8 @@ const isOpenLine = (path) => {
 
 // Capture the hierarchy once. Each leaf keeps the Worker template reused while dragging.
 const captureTree = (item, paper, capture) => {
+  // Ordinary Offset keeps the clipping hierarchy and edits its contents;
+  // the mask itself is never offset.
   if (!item.visible || item.guide || item.clipMask) return { type: "preserve", source: item };
   if (item instanceof paper.Group) {
     return {
@@ -43,14 +45,16 @@ const captureTree = (item, paper, capture) => {
   } else {
     if (!(path instanceof paper.Path || path instanceof paper.CompoundPath)) return { type: "preserve", source: item };
     const contours = path instanceof paper.CompoundPath ? path.children : [path];
+    // Open stroke-only paths have no enclosed area to offset. Preserve them
+    // for Outline Stroke, which can convert their painted width to a filled shape.
     if ((!item.hasFill() && contours.some((contour) => !contour.closed)) || contours.every(isOpenLine)) {
       return { type: "preserve", source: item };
     }
   }
-  if (capture.next >= MAX_VECTOR_OFFSET_BATCH_JOBS) {
-    capture.limitReached = true;
-    return { type: "preserve", source: item };
-  }
+  if (capture.next >= MAX_VECTOR_OFFSET_BATCH_JOBS)
+    throw new PaintOperationError("budget-exceeded", "Too many paths to offset in one operation");
+  if (!item.globalMatrix.isInvertible())
+    throw new PaintOperationError("unsupported-paint", "Artwork has a non-invertible transform");
 
   const key = `offset-leaf-${capture.next++}`;
   const options = { ...cornerOptions(item), fit: "simple", tolerance: PREVIEW_TOLERANCE };
@@ -59,12 +63,7 @@ const captureTree = (item, paper, capture) => {
     // Trace editable text on first use, once the panel can show a pending preview.
     template = { key, operation: "offsetCompoundPath", options };
   } else {
-    try {
-      template = createFillJob(paper, key, path, options, shape ? item.parent : null);
-    } catch (error) {
-      console.error("[paint-boolean-ops] Could not capture an offset leaf", error);
-      return { type: "preserve", source: item };
-    }
+    template = createFillJob(paper, key, path, options, shape ? item.parent : null);
   }
   const leaf = { type: "offset", source: item, radius, template };
   capture.leaves.push(leaf);
@@ -73,7 +72,7 @@ const captureTree = (item, paper, capture) => {
 };
 
 export function captureOffsetArtwork(paper, selected, region, color) {
-  const capture = { next: 0, limitReached: false, leaves: [], text: [] };
+  const capture = { next: 0, leaves: [], text: [] };
   let records;
   if (region) {
     const base = insertionAnchor(selected);
@@ -99,11 +98,6 @@ export function captureOffsetArtwork(paper, selected, region, color) {
       const tree = captureTree(original, paper, capture);
       if (capture.leaves.length > leafCount) records.push({ original, tree, preview: null });
     }
-  }
-  if (capture.limitReached) {
-    console.warn(
-      `[paint-boolean-ops] Offset preview is bounded to ${MAX_VECTOR_OFFSET_BATCH_JOBS} numeric leaves; additional leaves are preserved unchanged.`
-    );
   }
   return {
     records,
@@ -147,6 +141,10 @@ export function showOffsetOrigin({ paper, originGuide, guideLeaves }) {
   if (!originGuide.parent && guideLeaves.length) {
     const layer = paper.project.layers.find((item) => item.data.isGuideLayer);
     if (!layer) return;
+    // A previous attempt may have failed while creating detached guide paths.
+    originGuide.removeChildren();
+    // A dark dashed line with a wider white halo stays visible over both
+    // light and dark artwork. Non-scaling strokes keep a fixed screen width.
     for (const leaf of guideLeaves) {
       const path = leaf.template.path;
       const outline = dataToPaperItem(paper, path.contours ?? [path], {

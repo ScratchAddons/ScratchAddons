@@ -19,7 +19,9 @@ import {
 } from "./boolean-operations.js";
 
 export default async function ({ addon, msg }) {
+  // Wait for Redux before reading paint state or listening for changes.
   await addon.tab.redux.initialize();
+  // Scratch's generated styles include a separate disabled class in More.
   await addon.tab.scratchClassReady();
 
   // Mangled disabled-state class, populated after first DOM injection.
@@ -33,6 +35,7 @@ export default async function ({ addon, msg }) {
   shapingSection.setAttribute("dir", "");
   addon.tab.displayNoneWhileDisabled(shapingSection);
 
+  // Build matching controls for the wide toolbar and the More menu.
   function createButtons(op, description) {
     const inline = document.createElement("span");
     inline.setAttribute("role", "button");
@@ -78,13 +81,12 @@ export default async function ({ addon, msg }) {
     const btn = e.target.closest("[data-sa-op]");
     if (!btn) return;
     const op = btn.dataset.saOp;
-    if (op === "unite" && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
-      void paintActions.performPaintedUnite(btn);
-      return;
-    }
-    if ([...btn.classList].some((name) => name.includes("mod-disabled"))) return;
     const rect = btn.getBoundingClientRect();
     try {
+      if (op === "unite" && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey)
+        return await paintActions.performPaintedUnite();
+      // Inline and More buttons use different disabled classes, but both contain this marker.
+      if ([...btn.classList].some((name) => name.includes("mod-disabled"))) return;
       if (op === "offset") return await paintActions.performOffset(btn);
       const paper = await addon.tab.traps.getPaper();
       let changed;
@@ -104,6 +106,8 @@ export default async function ({ addon, msg }) {
   shapingSection.addEventListener("click", handleClick);
 
   for (const button of allMoreItems) button.addEventListener("click", handleClick);
+  // More uses both its menu-specific and the shared button disabled classes.
+  // Resolve the menu class directly because all the native items may be enabled.
   const moreMenuDisabledClass = addon.tab.scratchClass("fixed-tools_mod-disabled");
 
   // ── Enable/disable buttons based on current paper.js selection ─────────
@@ -148,10 +152,12 @@ export default async function ({ addon, msg }) {
     const paper = await addon.tab.traps.getPaper();
     const sel = getTopLevelSelected(paper);
     const hasText = sel.some((item) => item instanceof paper.PointText);
-    const offsetTargets = getVisiblePaintTargets(paper, sel);
+    const offsetTargets = getVisiblePaintTargets(sel);
     paintActions.updateOutlineButton(offsetTargets, paper);
     const hasMultiple = sel.length >= 2;
     const hasCompound = sel.some((item) => item instanceof paper.CompoundPath);
+    // Count the shapes ordinary Unite and Divide can actually use. Open paths
+    // are left behind, while Ctrl-click Unite can include painted open strokes.
     const effectiveLeafCount = getPaintingSelected(paper).length;
     const enabled = (op) => {
       if (op === "unite" && paintModifier) return offsetTargets.length > 0;
@@ -172,6 +178,7 @@ export default async function ({ addon, msg }) {
         btn.classList.toggle(cls, !enabled(btn.dataset.saOp));
       }
     }
+    // A single compound path can be released into its constituent shapes.
     const compoundOp = !hasMultiple && hasCompound ? "release" : "combine";
     for (const button of [compoundBtn, moreCompoundBtn]) {
       button.dataset.saOp = compoundOp;
@@ -179,6 +186,7 @@ export default async function ({ addon, msg }) {
       button.querySelector("img").src = `${addon.self.dir}/icons/${compoundOp}.svg`;
       button.querySelector("span").textContent = msg(compoundOp);
     }
+    // Offer Close Shape only when all selected paths are open.
     const paths = getOpenClosePaths(paper);
     const allOpen = paths.length > 0 && paths.every((p) => !p.closed);
     const openCloseLabel = allOpen ? msg("close-shape") : msg("open-shape");
@@ -191,11 +199,12 @@ export default async function ({ addon, msg }) {
     }
   };
 
+  // Normal Subtract cuts each selected shape below the frontmost shape.
+  // Shift+Subtract and Intersect use the backmost selected root as their target.
   const performCut = async (paper, op, shift, keep) => {
     const roots = getTopLevelSelected(paper);
     if (roots.length < 2) return false;
     const prepare = operationBudget(roots);
-    // Normal Subtract cuts each selected item below the frontmost one.
     const punch = op === "subtract" && !shift;
     const targets = punch ? roots.slice(0, -1) : roots.slice(0, 1);
     const cutters = punch ? roots.slice(-1) : roots.slice(1);
@@ -204,17 +213,21 @@ export default async function ({ addon, msg }) {
     for (const cutter of cutters) {
       const leaves = getLeafPaths(cutter, paper);
       if (op === "intersect") {
-        // One group is a single clip mask; each additional selected root clips again.
-        regions.push(
-          unionRegions(
-            leaves.map((leaf) => pathInSpace(leaf, paper)),
-            prepare
-          )
-        );
+        // Treat each group as one cutter by uniting its paths first.
+        const paths = leaves.map((leaf) => pathInSpace(leaf, paper));
+        if (paths.some((path) => !path)) return false;
+        const region = unionRegions(paths, prepare);
+        if (!region) return false;
+        regions.push(region);
       } else {
         for (const leaf of leaves) {
+          // The cutting region includes the cutter's painted outline.
           if (leaf.hasStroke()) painted.push(leaf);
-          else regions.push(pathInSpace(leaf, paper));
+          else {
+            const path = pathInSpace(leaf, paper);
+            if (!path) return false;
+            regions.push(path);
+          }
         }
       }
     }
@@ -228,27 +241,31 @@ export default async function ({ addon, msg }) {
     const outputs = new Map();
     for (const target of targets) {
       const result = clipItem(target, regions, op, paper, check);
+      if (result === undefined) return false;
       outputs.set(target, result ? [result] : []);
     }
+    // Alt retains the cutting shapes at their original stacking positions.
+    // Select retained cutters and, for normal Subtract, the rebuilt targets.
     for (const cutter of cutters) if (!keep) outputs.set(cutter, []);
     replaceItems(outputs, keep ? cutters : [], punch || !keep);
     return true;
   };
 
+  // Unite closed shapes and text, including shapes selected inside groups.
+  // A single text item can be converted to editable paths.
   const performUnite = (paper, keep) => {
     const items = getPaintingSelected(paper);
     if (!items.length || (items.length === 1 && !(items[0] instanceof paper.PointText))) return false;
     const bottom = items[0];
     const check = operationBudget(items);
-    const result = cleanResult(
-      unionRegions(
-        items.map((item) => pathInSpace(item, paper)),
-        check
-      )
-    );
+    const paths = items.map((item) => pathInSpace(item, paper));
+    if (paths.some((path) => !path)) return false;
+    const result = cleanResult(unionRegions(paths, check));
     const outputs = new Map(items.map((item) => [item, []]));
+    // Alt keeps the frontmost shape in place alongside the united result.
     if (keep && items.length > 1) outputs.delete(items.at(-1));
     if (result) {
+      // The union inherits the backmost shape's fill and outline.
       result.copyAttributes(bottom, true);
       outputs.set(bottom, [moveFromProject(result, bottom.parent)]);
     }
@@ -256,13 +273,18 @@ export default async function ({ addon, msg }) {
     return true;
   };
 
+  // Alt+Intersect divides the selection into independently editable regions.
   const performDivide = (paper) => {
     const items = getPaintingSelected(paper);
     if (items.length < 2) return false;
-    replaceItems(divideItems(items, paper));
+    const outputs = divideItems(items, paper);
+    if (!outputs) return false;
+    replaceItems(outputs);
     return true;
   };
 
+  // Combine makes one compound path with an even-odd fill rule, turning
+  // overlapping areas into holes.
   const performCombine = (paper) => {
     const roots = getTopLevelSelected(paper);
     const leaves = roots.flatMap((item) => getLeafPaths(item, paper));
@@ -270,10 +292,14 @@ export default async function ({ addon, msg }) {
     const children = [];
     for (const leaf of leaves) {
       const path = pathInSpace(leaf, paper);
+      if (!path) return false;
+      // Bake the ancestor transforms into each path before flattening it.
+      // This keeps its position when it moves into the new compound.
       path.applyMatrix = true;
       children.push(...(path.children ? path.removeChildren() : [path]));
     }
     const compound = new paper.CompoundPath({ children, insert: false });
+    // Use the style of the backmost selected shape.
     compound.copyAttributes(leaves[0], true);
     compound.fillRule = "evenodd";
     const outputs = new Map(roots.map((item) => [item, []]));
@@ -282,6 +308,8 @@ export default async function ({ addon, msg }) {
     return true;
   };
 
+  // Split a compound into separate paths in the same parent, keeping its
+  // style, transform and stacking position.
   const performRelease = (paper) => {
     const roots = getTopLevelSelected(paper);
     if (roots.length !== 1 || !(roots[0] instanceof paper.CompoundPath)) return false;
@@ -386,6 +414,8 @@ export default async function ({ addon, msg }) {
     deferUpdateButtonStates();
   };
 
+  // Walk up from the canvas through React's component tree to find Scratch
+  // Paint's handleUpdateImage(), which commits the artwork and records undo.
   function getPaintEditorStateNode() {
     const canvas = document.querySelector("[class*='paint-editor_canvas-container_']");
     if (!canvas) return null;
@@ -394,6 +424,9 @@ export default async function ({ addon, msg }) {
     return fiber?.stateNode ?? null;
   }
 
+  // Save the current Paper canvas to Redux, recording an undo snapshot.
+  // Redraw the bounding-box handles after React updates because an operation
+  // can change the size of the selected artwork.
   const triggerUpdateImage = () => {
     const editor = getPaintEditorStateNode();
     if (!editor) return;

@@ -1,10 +1,12 @@
-import { createFillJob, createStrokeJob, indexVectorOffsetResults } from "./vector-offset-service.js";
+import { completeOffsetFrame, createFillJob, createStrokeJob } from "./vector-offset-service.js";
+import { assertUnclipped } from "./paper-helpers.js";
+import { PaintOperationError } from "./paint-errors.js";
 
 // Place one result behind the backmost selected branch of the common parent.
 export function insertionAnchor(roots) {
   let parent = roots[0].parent;
   while (parent && !roots.every((item) => item.isDescendant(parent))) parent = parent.parent;
-  if (!parent) throw Error("unsupported-paint");
+  if (!parent) throw new Error("Selected shapes have no common parent");
   const branches = roots.map((item) => {
     while (item.parent !== parent) item = item.parent;
     return item;
@@ -12,21 +14,28 @@ export function insertionAnchor(roots) {
   return branches.reduce((bottom, item) => (item.index < bottom.index ? item : bottom));
 }
 
-// A single project-space stroke width can represent rotation and uniform scale, including a reflection.
+// Return the multiplier from the item's stroke width to canvas units.
+// The Worker takes one width, so the two transform axes must be equally
+// long and perpendicular. The small tolerance allows for rounding in rotations.
 function strokeScale(item) {
   const m = item.globalMatrix;
-  if (!item.strokeScaling) throw Error("unsupported-paint");
+  // A non-scaling stroke is drawn in view coordinates, so the item's
+  // transform alone cannot tell us its width in the Worker coordinates.
+  if (!item.strokeScaling)
+    throw new PaintOperationError("unsupported-paint", "Non-scaling stroke cannot use a scaled canvas width");
   const x = Math.hypot(m.a, m.b);
   const y = Math.hypot(m.c, m.d);
   if (!x || Math.abs(x - y) > 1e-7 * x || Math.abs(m.a * m.c + m.b * m.d) > 1e-7 * x * y) {
-    throw Error("unsupported-paint");
+    throw new PaintOperationError("unsupported-paint", "Stroke has a nonuniform or collapsed transform");
   }
   return x;
 }
 
 function isPainted(color) {
   if (!color || color.alpha === 0) return false;
-  if (color.gradient && color.gradient.stops.some((stop) => stop.color.alpha === 0)) throw Error("unsupported-paint");
+  // Vector geometry alone cannot tell where a gradient fades into transparency.
+  if (color.gradient && color.gradient.stops.some((stop) => stop.color.alpha === 0))
+    throw new PaintOperationError("unsupported-paint", "Gradient includes transparent stops");
   return true;
 }
 
@@ -41,8 +50,8 @@ function captureText(item, hasFill, hasStroke) {
   const bounds = mask.drawnBounds.unite(mask.bounds).expand(4);
   const origin = bounds.topLeft.floor();
   const size = bounds.bottomRight.ceil().subtract(origin);
-  // Bound both the main-thread pixel read and the Worker trace. A clear rim
-  // around the letters lets the tracer close every boundary, including holes.
+  // Limit the number of pixels read from the text raster and sent to the
+  // Worker. A clear rim lets it trace closed letter outlines and holes.
   const scale = Math.min(2, 1536 / Math.max(size.x, size.y), Math.sqrt(500000 / (size.x * size.y)));
   const raster = mask.rasterize(72 * scale, false, bounds);
   return { canvas: raster.canvas, scale, origin: { x: origin.x, y: origin.y } };
@@ -66,15 +75,15 @@ export async function traceTextContours(item, { hasFill, hasStroke }, service, r
       sample.getContext("2d").drawImage(canvas, 0, 0, canvas.width / divisor, canvas.height / divisor);
     }
     const { width, height } = sample;
-    if (width < 2 || height < 2) throw Error("empty-paint");
+    if (width < 2 || height < 2) return [];
     const alpha = sample.getContext("2d").getImageData(0, 0, width, height).data;
     const result = await service.tracePaint({ alpha, width, height, origin, scale: scale / divisor }, remaining());
     if (result.status === "complete") {
-      if (!result.paths.length) throw Error("empty-paint");
       if (fitsOffsetJob(result.paths)) return result.paths;
-    } else if (result.status !== "budget-exceeded") throw Error(result.status);
+    } else if (result.status !== "budget-exceeded")
+      throw new PaintOperationError("paint-incomplete", `Text trace: ${result.status}`);
   }
-  throw Error("budget-exceeded");
+  throw new PaintOperationError("budget-exceeded", "Text trace exceeds the geometry budget");
 }
 
 /** Normalize each fill with its own fill rule, expand strokes, then union their
@@ -83,7 +92,7 @@ export async function paintedUnion(paper, roots, service, { forSticker = false, 
   const end = performance.now() + budgetMs;
   function remaining() {
     const ms = end - performance.now();
-    if (ms <= 0) throw Error("budget-exceeded");
+    if (ms <= 0) throw new PaintOperationError("budget-exceeded");
     return ms;
   }
   const fills = [],
@@ -92,14 +101,17 @@ export async function paintedUnion(paper, roots, service, { forSticker = false, 
   let count = 0,
     color = null,
     curves = 0;
+  let unpainted = false;
   function collect(item) {
-    if (++count > 256) throw Error("budget-exceeded");
+    if (++count > 256) throw new PaintOperationError("budget-exceeded", "Too many artwork items");
     remaining();
     if (!item.visible || !item.opacity) {
-      if (!forSticker) throw Error("unsupported-paint");
+      if (!forSticker) throw new PaintOperationError("unsupported-paint", "Selected artwork is hidden");
       return;
     }
-    if (item.clipped || item.clipMask || item.blendMode !== "normal") throw Error("unsupported-paint");
+    assertUnclipped(item, paper);
+    if (item.blendMode !== "normal")
+      throw new PaintOperationError("unsupported-paint", "Artwork uses a blend mode other than normal");
     if (item instanceof paper.Group) {
       for (const child of item.children) collect(child);
       return;
@@ -107,12 +119,13 @@ export async function paintedUnion(paper, roots, service, { forSticker = false, 
     const text = item instanceof paper.PointText;
     const shape = item instanceof paper.Shape;
     if (!(shape || item instanceof paper.Path || item instanceof paper.CompoundPath || (forSticker && text))) {
-      throw Error("unsupported-paint");
+      throw new PaintOperationError("unsupported-paint", `Cannot capture paint from ${item.className}`);
     }
     const hasFill = isPainted(item.fillColor);
     const hasStroke = item.strokeWidth > 0 && isPainted(item.strokeColor);
     if (text && !item.content.trim()) return;
-    if (hasStroke && item.dashArray?.length) throw Error("unsupported-paint");
+    if (hasStroke && item.dashArray?.length)
+      throw new PaintOperationError("unsupported-paint", "The stroke contains dashes");
     if (!color && (hasFill || hasStroke)) color = (hasFill ? item.fillColor : item.strokeColor).clone();
 
     if (text) {
@@ -122,9 +135,11 @@ export async function paintedUnion(paper, roots, service, { forSticker = false, 
     const path = shape ? item.toPath(false) : item;
     for (const part of path instanceof paper.CompoundPath ? path.children : [path]) {
       curves += part.segments.length;
-      if (curves > 2048) throw Error("budget-exceeded");
+      if (curves > 2048) throw new PaintOperationError("budget-exceeded", "Too many path segments");
     }
-    if (!hasFill && !hasStroke && !forSticker) throw Error("unsupported-paint");
+    // A sticker keeps its source. A painted Unite would otherwise delete an
+    // unpainted but editable path without including it in the result.
+    if (!hasFill && !hasStroke && !forSticker) unpainted = true;
     const parent = shape ? item.parent : null;
     const options = { fit: "simple", tolerance: 0.1 };
     if (hasFill) fills.push(createFillJob(paper, count, path, options, parent));
@@ -135,14 +150,12 @@ export async function paintedUnion(paper, roots, service, { forSticker = false, 
     }
   }
   for (const root of roots) collect(root);
+  if (!fills.length && !strokes.length && !lettering.length) return null;
+  if (unpainted) throw new PaintOperationError("unsupported-paint", "Selection contains unpainted editable paths");
   const byLeaf = new Map();
   function completedPaths(entries, jobs) {
-    const map = indexVectorOffsetResults(entries);
-    return jobs.map((job) => {
-      const result = map.get(job.key)?.result;
-      if (result?.status !== "complete") throw Error(result?.status ?? "paint-incomplete");
-      return result.paths;
-    });
+    const map = completeOffsetFrame(jobs, entries);
+    return jobs.map(({ key }) => map.get(key).result.paths);
   }
   function accept(entries, jobs) {
     completedPaths(entries, jobs).forEach((paths, i) => {
@@ -152,6 +165,7 @@ export async function paintedUnion(paper, roots, service, { forSticker = false, 
   }
   for (const text of lettering) {
     const contours = await traceTextContours(text.item, text, service, remaining);
+    if (!contours.length) continue;
     // The alpha trace already orients glyph boundaries and counters. It can
     // feed the slider directly when there is no other artwork to union.
     if (lettering.length === 1 && !fills.length && !strokes.length) {
@@ -162,13 +176,13 @@ export async function paintedUnion(paper, roots, service, { forSticker = false, 
   if (fills.length) accept(await service.requestCommit(fills, remaining()), fills);
   if (strokes.length) accept(await service.requestStrokeCommit(strokes, remaining()), strokes);
   let regions = [...byLeaf.values()].filter((paths) => paths.length);
-  if (!regions.length) throw Error("empty-paint");
+  if (!regions.length) return null;
   // Union pairs first so overlapping details disappear before a larger group hits the curve limit.
   do {
     const jobs = [];
     for (let i = 0; i < regions.length; i += 2) {
       const contours = regions[i].concat(regions[i + 1] ?? []);
-      if (!fitsOffsetJob(contours)) throw Error("budget-exceeded");
+      if (!fitsOffsetJob(contours)) throw new PaintOperationError("budget-exceeded", "Too many curves to unite");
       jobs.push({
         key: i,
         operation: "offsetCompoundPath",
@@ -179,7 +193,8 @@ export async function paintedUnion(paper, roots, service, { forSticker = false, 
     }
     const entries = await service.requestCommit(jobs, remaining());
     regions = completedPaths(entries, jobs);
-    if (regions.some((paths) => !paths.length)) throw Error("paint-incomplete");
+    if (regions.some((paths) => !paths.length))
+      throw new PaintOperationError("paint-incomplete", "Union returned an empty region");
   } while (regions.length > 1);
   return { path: { contours: regions[0], fillRule: "nonzero" }, color };
 }

@@ -1,7 +1,8 @@
 import { dataToPaperItem } from "../../libraries/thirdparty/cs/paper-vector-offset-client.min.js";
 
-// Scratch Paper owns the reference paint. A fixed offscreen canvas makes the
-// capture independent of the editor viewport, selection, CSS and current zoom.
+// Compare the filled outline returned by the Worker with how Scratch's
+// Paper.js draws the original stroke. Render both on an offscreen canvas
+// so editor zoom, selections and other artwork cannot affect the comparison.
 export function makeStrokeMatcher(input, paper) {
   const canvas = document.createElement("canvas");
   canvas.setAttribute("hidpi", "off");
@@ -27,6 +28,8 @@ export function makeStrokeMatcher(input, paper) {
     for (let i = 0; i < alpha.length; i++) alpha[i] = data[i * 4 + 3];
     return alpha;
   }
+  // Render the stroke and candidate fill separately, returning their alpha
+  // masks in the same coordinate space. A retry can reuse the original frame.
   function capture(paths, width, style, frame) {
     scope.activate();
     source.visible = true;

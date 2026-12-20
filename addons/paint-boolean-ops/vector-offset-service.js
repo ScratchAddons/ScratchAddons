@@ -1,4 +1,5 @@
 import { makeStrokeMatcher, matchesPaint } from "./stroke-match.js";
+import { PaintOperationError } from "./paint-errors.js";
 import {
   LatestOffsetWorker,
   browserWorkerUrl,
@@ -18,19 +19,22 @@ export const cornerOptions = (item) => {
 
 export const indexVectorOffsetResults = (results) => new Map(results.map((entry) => [entry.key, entry]));
 
+export function failedVectorOffsetJobs(jobs, frame) {
+  const failed = [];
+  for (const { key } of jobs) {
+    const entry = frame.get(key);
+    if (!entry?.result) throw new Error(`Worker failed for ${key}: ${entry?.error?.message ?? "missing result"}`);
+    if (entry.result.status !== "complete") failed.push(`${key}: ${entry.result.status}`);
+  }
+  return failed;
+}
+
 /** An empty contour list is a valid collapse. A missing or failed leaf invalidates the whole frame. */
 export const completeOffsetFrame = (jobs, results) => {
   const frame = indexVectorOffsetResults(results);
-  const failed = jobs.filter(({ key }) => frame.get(key)?.result?.status !== "complete");
-  if (!failed.length) return frame;
-  console.warn(
-    "[paint-boolean-ops] Keeping the displayed shape after an incomplete offset",
-    failed.map(({ key }) => ({
-      key,
-      reason: frame.get(key)?.error ?? frame.get(key)?.result?.status ?? "missing-result",
-    }))
-  );
-  return null;
+  const failed = failedVectorOffsetJobs(jobs, frame);
+  if (failed.length) throw new PaintOperationError("paint-incomplete", failed.join(", "));
+  return frame;
 };
 
 // Each contour has its own transform. A detached Paper.Shape conversion also needs its former parent.

@@ -1,8 +1,10 @@
 import TextToPath from "./text-to-path.js";
-import { getVisiblePaintTargets } from "./paper-helpers.js";
+import { getTopLevelSelected, getVisiblePaintTargets } from "./paper-helpers.js";
+import { PaintOperationError } from "./paint-errors.js";
 import {
   cornerOptions,
   createStrokeJob,
+  failedVectorOffsetJobs,
   indexVectorOffsetResults,
   MAX_VECTOR_OFFSET_BATCH_JOBS,
   operationPathsToPaperItem,
@@ -14,6 +16,9 @@ const OUTLINE_BUDGET_MS = 500;
 
 function* strokedLeaves(items, paper) {
   for (const item of items) {
+    // The mask controls visibility even if Paper stores a stroke style on it.
+    // Other leaves can be expanded in place without losing the clipping group.
+    if (item.clipMask || item.guide) continue;
     if (item instanceof paper.Group) yield* strokedLeaves(item.children, paper);
     else if (item.strokeWidth > 0 && item.strokeColor && !item.dashArray?.length) yield item;
   }
@@ -26,28 +31,23 @@ const resolveStrokeCap = (item) => {
 
 // Expand a scaling stroke in its own coordinates. The filled result inherits the same transform.
 const captureStrokeExpansion = (item, paper, key) => {
-  try {
-    const source = item.clone(false);
-    source.matrix = item.strokeScaling ? new paper.Matrix() : item.globalMatrix;
-    let path = source;
-    if (source instanceof paper.Shape) path = source.toPath(false);
-    else if (source instanceof paper.PointText) path = TextToPath.convert(source, paper);
-    if (!(path instanceof paper.Path || path instanceof paper.CompoundPath)) return null;
-    const template = createStrokeJob(paper, key, path, item.strokeWidth, {
-      ...cornerOptions(item),
-      cap: resolveStrokeCap(item),
-      tolerance: 0.1,
-      fit: "simple",
-    });
-    return {
-      item,
-      strokeColor: item.strokeColor.clone(),
-      template,
-    };
-  } catch (error) {
-    console.error("[paint-boolean-ops] Could not capture a stroke leaf", error);
-    return null;
-  }
+  if (!item.strokeScaling && !item.globalMatrix.isInvertible())
+    throw new PaintOperationError("unsupported-paint", "Artwork has a non-invertible transform");
+  const source = item.clone(false);
+  source.matrix = item.strokeScaling ? new paper.Matrix() : item.globalMatrix;
+  let path = source;
+  if (source instanceof paper.Shape) path = source.toPath(false);
+  else if (source instanceof paper.PointText) path = TextToPath.convert(source, paper);
+  if (!path) return null;
+  if (!(path instanceof paper.Path || path instanceof paper.CompoundPath))
+    throw new PaintOperationError("unsupported-paint", `Cannot expand the stroke of ${item.className}`);
+  const template = createStrokeJob(paper, key, path, item.strokeWidth, {
+    ...cornerOptions(item),
+    cap: resolveStrokeCap(item),
+    tolerance: 0.1,
+    fit: "simple",
+  });
+  return { item, strokeColor: item.strokeColor.clone(), template };
 };
 
 export function initOutlineStroke({
@@ -57,86 +57,84 @@ export function initOutlineStroke({
   getPaintEditorStateNode,
   commitPaintEdit,
   deferUpdateButtonStates,
+  watchSelection,
+  reportPaintFailure,
 }) {
-  const performOutlineStroke = async () => {
-    const paper = await addon.tab.traps.getPaper();
-    const targets = getVisiblePaintTargets(paper);
-    if (!targets.length) return;
-
-    let service;
+  const performOutlineStroke = async (rect) => {
+    let current = () => !addon.self.disabled;
+    let applying = false;
     try {
-      service = await getService(paper);
-      if (addon.self.disabled) return;
-    } catch (error) {
-      console.error("[paint-boolean-ops] Vector offset Worker unavailable", error);
-      return;
-    }
+      const paper = await addon.tab.traps.getPaper();
+      if (!current()) return;
+      const targets = getVisiblePaintTargets(getTopLevelSelected(paper));
+      const editor = getPaintEditorStateNode();
+      if (!editor || !targets.length) return;
+      current = watchSelection(editor, paper, targets);
+      const captures = [];
+      let count = 0;
+      for (const item of strokedLeaves(targets, paper)) {
+        if (count === MAX_VECTOR_OFFSET_BATCH_JOBS)
+          throw new PaintOperationError("budget-exceeded", "Too many strokes to expand in one operation");
+        const capture = captureStrokeExpansion(item, paper, `stroke-leaf-${count++}`);
+        if (capture) captures.push(capture);
+      }
+      if (!captures.length) return;
 
-    const editor = getPaintEditorStateNode();
-    if (!editor) return;
-    const imageId = editor.props.imageId;
-    const captures = [];
-    let count = 0;
-    for (const item of strokedLeaves(targets, paper)) {
-      if (count === MAX_VECTOR_OFFSET_BATCH_JOBS) {
-        console.warn(
-          `[paint-boolean-ops] Outline Stroke is bounded to ${MAX_VECTOR_OFFSET_BATCH_JOBS} leaves per action.`
+      const deadlineMs = OUTLINE_GEOMETRY_MS / captures.length;
+      const jobs = captures.map(({ template }) => ({
+        ...template,
+        options: { ...template.options, deadlineMs },
+      }));
+      const service = await getService(paper);
+      if (!current()) return;
+      const resultMap = indexVectorOffsetResults(await service.requestStrokeCommit(jobs, OUTLINE_BUDGET_MS));
+      if (!current() || captures.some(({ item }) => !item.isInserted() || item.project !== paper.project)) return;
+      applying = true;
+
+      // A failed Worker result affects only that stroke. Build all successful
+      // replacements before modifying originals so an exception cannot leave
+      // half of a stroke underneath its new filled outline.
+      const failed = failedVectorOffsetJobs(jobs, resultMap);
+      const outlines = [];
+      for (const { item, strokeColor, template } of captures) {
+        const entry = resultMap.get(template.key);
+        if (entry?.result?.status !== "complete" || !entry.result.paths.length) continue;
+        const outline = operationPathsToPaperItem(paper, entry.result.paths, item.strokeScaling ? null : item);
+        outline.copyAttributes(item);
+        outline.fillColor = strokeColor;
+        outline.strokeColor = null;
+        outline.strokeWidth = 0;
+        outline.selected = false;
+        outlines.push({ item, outline });
+      }
+      try {
+        for (const { item, outline } of outlines)
+          if (!outline.insertAbove(item)) throw new Error("Could not insert the expanded stroke");
+      } catch (error) {
+        for (const { outline } of outlines) outline.remove();
+        throw error;
+      }
+      for (const { item, outline } of outlines) {
+        const wasSelected = item.selected;
+        item.selected = false;
+        outline.selected = wasSelected;
+        // A filled shape keeps its original fill beneath the editable outline.
+        if (item.fillColor) {
+          item.strokeColor = null;
+          item.strokeWidth = 0;
+        } else item.remove();
+      }
+      if (failed.length)
+        reportPaintFailure(
+          new PaintOperationError(outlines.length ? "paint-partial" : "paint-incomplete", failed.join(", ")),
+          rect
         );
-        break;
-      }
-      const capture = captureStrokeExpansion(item, paper, `stroke-leaf-${count++}`);
-      if (capture) captures.push(capture);
-    }
-    if (!captures.length) return;
-
-    const deadlineMs = OUTLINE_GEOMETRY_MS / captures.length;
-    const jobs = captures.map((capture) => ({
-      ...capture.template,
-      options: { ...capture.template.options, deadlineMs },
-    }));
-    let results;
-    try {
-      results = await service.requestStrokeCommit(jobs, OUTLINE_BUDGET_MS);
+      if (outlines.length) commitPaintEdit();
     } catch (error) {
-      console.error("[paint-boolean-ops] Outline-to-Shape Worker request failed", error);
-      return;
+      // Applying an outline changes the selection itself, so the stale
+      // request check is only relevant before the synchronous apply phase.
+      if (applying || current()) reportPaintFailure(error, rect);
     }
-
-    const resultMap = indexVectorOffsetResults(results);
-    const failed = results.filter((entry) => entry.result?.status !== "complete");
-    if (failed.length) console.warn("[paint-boolean-ops] Outline Stroke kept the original for failed paths", failed);
-    if (
-      addon.self.disabled ||
-      editor !== getPaintEditorStateNode() ||
-      editor.props.imageId !== imageId ||
-      captures.some(({ item }) => !item.isInserted() || item.project !== paper.project)
-    )
-      return;
-    let changed = false;
-    for (const capture of captures) {
-      const entry = resultMap.get(capture.template.key);
-      if (entry?.result?.status !== "complete" || !entry.result.paths.length) continue;
-      const projectToLocal = capture.item.strokeScaling ? null : capture.item;
-      const outline = operationPathsToPaperItem(paper, entry.result.paths, projectToLocal);
-      outline.copyAttributes(capture.item);
-      outline.fillColor = capture.strokeColor;
-      outline.strokeColor = null;
-      outline.strokeWidth = 0;
-      const wasSelected = capture.item.selected;
-      capture.item.selected = false;
-      outline.selected = wasSelected;
-      outline.insertAbove(capture.item);
-      // A filled shape keeps its original fill beneath the newly editable outline.
-      if (capture.item.fillColor) {
-        capture.item.strokeColor = null;
-        capture.item.strokeWidth = 0;
-      } else {
-        capture.item.remove();
-      }
-      changed = true;
-    }
-
-    if (changed) commitPaintEdit();
   };
 
   let outlineButton = null;
@@ -176,7 +174,7 @@ export function initOutlineStroke({
       event.stopPropagation();
       if (addon.self.disabled) return;
       if (button.classList.contains("sa-pbo-outline-expand-disabled")) return;
-      void performOutlineStroke();
+      void performOutlineStroke(button.getBoundingClientRect());
     });
 
     // Reflect current selection state immediately after injecting the button.

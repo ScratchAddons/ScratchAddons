@@ -91,6 +91,8 @@ export default class TextToPath {
    * Convert a PointText item to a Path or CompoundPath.
    * The returned item is NOT inserted into the paper project — the caller
    * is responsible for positioning and inserting it.
+   * Intermediate paths are also detached from the project, so tracing
+   * can finish or fail without leaving temporary shapes in the costume.
    * Returns null if the text produces no traceable pixels.
    *
    * @param {paper.PointText} textItem
@@ -98,15 +100,6 @@ export default class TextToPath {
    * @returns {paper.Path|paper.CompoundPath|null}
    */
   static convert(textItem, paper) {
-    try {
-      return this.#run(textItem, paper);
-    } catch (e) {
-      console.error("[TextToPath]", e);
-      return null;
-    }
-  }
-
-  static #run(textItem, paper) {
     // 1. Rasterize into an off-screen canvas ─────────────────────────────
     // Use drawnBounds (Scratch fork) so stroke/glow are included; fall back
     // to plain bounds. The call mirrors how scratch-paint does bitmap export.
@@ -123,7 +116,7 @@ export default class TextToPath {
     if (cw < 2 || ch < 2) return null;
 
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    if (!ctx) return null;
+    if (!ctx) throw new Error("Could not read the text raster");
     const data = ctx.getImageData(0, 0, cw, ch).data;
 
     // Coordinate mapping: pixel (px, py) → paper (ox + px/sx, oy + py/sy)

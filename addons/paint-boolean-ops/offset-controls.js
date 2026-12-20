@@ -2,6 +2,7 @@ import { createOffsetPanel } from "./offset-panel.js";
 import { captureOffsetArtwork, rebuildTree, referenceRadius, showOffsetOrigin } from "./offset-artwork.js";
 import { traceTextContours } from "./painted-union.js";
 import { completeOffsetFrame } from "./vector-offset-service.js";
+import { PaintOperationError } from "./paint-errors.js";
 
 // The scheduler has its own timeout grace. Keep the whole panel response under two seconds.
 export const PANEL_RENDER_MS = 1800;
@@ -53,8 +54,8 @@ export function createOffsetControls({
   colour.addEventListener("change", updateBackingColour);
 
   const placeOffset = (item, original, keep, value) => {
-    if (keep && value > 0) item.insertBelow(original);
-    else item.insertAbove(original);
+    const inserted = keep && value > 0 ? item.insertBelow(original) : item.insertAbove(original);
+    if (!inserted) throw new Error("Could not insert the offset result");
   };
 
   keepInput.addEventListener("change", () => {
@@ -62,16 +63,23 @@ export function createOffsetControls({
     if (!session) return;
     session.keepOriginal = keepInput.checked;
     if (!session.completedFrame) return;
-    for (const record of session.records) {
-      record.original.visible = session.keepOriginal;
-      if (record.preview)
-        placeOffset(record.preview, record.original, session.keepOriginal, session.completedFrame.value);
+    try {
+      for (const record of session.records) {
+        record.original.visible = session.keepOriginal;
+        if (record.preview)
+          placeOffset(record.preview, record.original, session.keepOriginal, session.completedFrame.value);
+      }
+      syncSelectionDecoration();
+    } catch (error) {
+      // A failed repositioning may have left only some originals visible.
+      // Cancel the preview to restore them all.
+      close(false);
+      reportPaintFailure(error, session.anchorRect);
     }
-    syncSelectionDecoration();
   });
 
   let activeSession = null;
-  let animationFrame = 0;
+  let animationFrame = null;
   let unitMode = "pixels";
   let editingAmount = false;
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -85,9 +93,11 @@ export function createOffsetControls({
     sliderInput.min = String(activeSession.sticker ? 0 : -limit);
     sliderInput.max = String(limit);
   };
+  // This preference is optional. If storage is unavailable, the panel can
+  // still operate in pixels and switch units for the current session.
   const readUnit = () => {
     try {
-      const mode = globalThis.localStorage?.getItem(UNIT_STORAGE_KEY);
+      const mode = localStorage.getItem(UNIT_STORAGE_KEY);
       return mode === "percent" ? "percent" : "pixels";
     } catch {
       return "pixels";
@@ -95,7 +105,7 @@ export function createOffsetControls({
   };
   const saveUnit = (mode) => {
     try {
-      globalThis.localStorage?.setItem(UNIT_STORAGE_KEY, mode);
+      localStorage.setItem(UNIT_STORAGE_KEY, mode);
     } catch {
       // Ignore storage failures.
     }
@@ -131,7 +141,7 @@ export function createOffsetControls({
 
   const displayAmount = (value, force = false) => {
     const amount = unitMode === "pixels" ? formatPixels(value) : formatPercent(value);
-    sliderInput?.setAttribute("aria-valuetext", amount + (unitMode === "pixels" ? " px" : "%"));
+    sliderInput.setAttribute("aria-valuetext", amount + (unitMode === "pixels" ? " px" : "%"));
     if (!editingAmount || force) amountInput.value = amount;
   };
 
@@ -177,7 +187,7 @@ export function createOffsetControls({
     session.firstDeadline = null;
     const remaining = () => {
       const ms = deadline - performance.now();
-      if (ms <= 0) throw Error("budget-exceeded");
+      if (ms <= 0) throw new PaintOperationError("budget-exceeded");
       return ms;
     };
     try {
@@ -190,8 +200,12 @@ export function createOffsetControls({
             session.service,
             remaining
           );
-          leaf.template.path = { contours, fillRule: "nonzero" };
           if (!current()) return;
+          if (!contours.length) {
+            close(false);
+            return;
+          }
+          leaf.template.path = { contours, fillRule: "nonzero" };
         }
       }
       const jobs = session.leaves.map(({ template, radius }) => ({
@@ -203,8 +217,18 @@ export function createOffsetControls({
       if (!current()) return;
 
       const resultMap = completeOffsetFrame(jobs, results);
-      if (!resultMap) throw Error("paint-incomplete");
       const previews = session.records.map((record) => rebuildTree(record.tree, resultMap, session.paper));
+      // Insert the entire new frame before removing the previous one. If an
+      // insertion fails, the artwork and last successful preview stay put.
+      try {
+        previews.forEach((preview, index) => {
+          if (preview) placeOffset(preview, session.records[index].original, session.keepOriginal, value);
+        });
+        showOffsetOrigin(session);
+      } catch (error) {
+        previews.forEach((preview) => preview?.remove());
+        throw error;
+      }
       removePreviews(session);
       if (session.sticker) session.paper.project.deselectAll();
       for (let index = 0; index < session.records.length; index++) {
@@ -218,11 +242,9 @@ export function createOffsetControls({
         preview.selected = true;
         preview.visible = true;
         preview.data = { ...(preview.data ?? {}), saPboExpandPreview: true };
-        placeOffset(preview, record.original, session.keepOriginal, value);
       }
 
       session.completedFrame = { signature, resultMap, value };
-      showOffsetOrigin(session);
       syncSelectionDecoration();
     } catch (error) {
       if (current()) reportPaintFailure(error, session.anchorRect);
@@ -274,10 +296,10 @@ export function createOffsetControls({
         Math.max(0, STALE_RENDER_GRACE_MS - (performance.now() - session.workerStarted))
       );
     }
-    if (animationFrame || session.rendering) return;
+    if (animationFrame !== null || session.rendering) return;
     animationFrame = requestAnimationFrame(() => {
-      animationFrame = 0;
-      void flushPreview(session);
+      animationFrame = null;
+      flushPreview(session);
     });
   };
 
@@ -293,9 +315,9 @@ export function createOffsetControls({
     clearTimeout(session.staleTimer);
     if (session.workerStarted !== null) session.service.cancelPreview();
     panel.removeAttribute("aria-busy");
-    if (animationFrame) {
+    if (animationFrame !== null) {
       cancelAnimationFrame(animationFrame);
-      animationFrame = 0;
+      animationFrame = null;
     }
     panel.remove();
     sliderInput.remove();
@@ -323,12 +345,27 @@ export function createOffsetControls({
       }
       return;
     }
+    let finalItems = [];
+    try {
+      finalItems = session.records.map((record) => rebuildTree(record.tree, resultMap, paper));
+      finalItems.forEach((item, index) => {
+        if (item) placeOffset(item, session.records[index].original, session.keepOriginal, frame.value);
+      });
+    } catch (error) {
+      // All originals are still inserted, so a failed commit can be cancelled.
+      finalItems.forEach((item) => item?.remove());
+      for (const record of session.records) record.original.visible = true;
+      for (const source of session.sources) source.selected = true;
+      syncSelectionDecoration();
+      deferUpdateButtonStates();
+      reportPaintFailure(error, session.anchorRect);
+      return;
+    }
     if (session.sticker) paper.project.deselectAll();
-    for (const record of session.records) {
-      const finalItem = rebuildTree(record.tree, resultMap, paper);
+    for (const [index, record] of session.records.entries()) {
+      const finalItem = finalItems[index];
       record.original.selected = false;
       if (finalItem) {
-        placeOffset(finalItem, record.original, session.keepOriginal, frame.value);
         finalItem.selected = true;
         finalItem.visible = true;
       }

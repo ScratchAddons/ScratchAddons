@@ -7,6 +7,7 @@ export function createOffsetPanel(msg) {
     return element;
   };
   const panel = node("div", "expand-popover");
+  panel.classList.add("sa-block-color", "sa-block-color-looks");
   panel.setAttribute("role", "dialog");
   panel.setAttribute("aria-label", msg("offset"));
   const modes = node("div", "effects");

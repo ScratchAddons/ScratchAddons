@@ -1,3 +1,5 @@
+@import url("../editor-theme3/compatibility.css");
+
 .sa-pbo-expand-popover,
 .sa-pbo-paint-notice {
   box-sizing: border-box;
@@ -15,6 +17,9 @@
     Helvetica,
     Arial,
     sans-serif;
+}
+.sa-pbo-expand-popover.sa-block-color-looks {
+  --sa-block-background-primary: var(--editorTheme3-looks-secondary, var(--looks-secondary, #7753bb));
 }
 .sa-pbo-paint-notice {
   max-width: 260px;
@@ -57,8 +62,8 @@
   border-radius: 0 0.3rem 0.3rem 0;
 }
 .sa-pbo-effect[aria-pressed="true"] {
-  background-color: var(--looks-secondary, #7753bb);
-  color: white;
+  background-color: var(--sa-block-bright-background);
+  color: var(--sa-block-text-on-bright-background);
   font-weight: 600;
 }
 .sa-pbo-amount-row,
@@ -103,7 +108,7 @@
 }
 .sa-pbo-expand-slider,
 .sa-pbo-keep-original {
-  accent-color: var(--looks-secondary, #7753bb);
+  accent-color: var(--sa-block-bright-background);
 }
 .sa-pbo-scale {
   display: grid;
