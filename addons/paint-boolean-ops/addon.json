@@ -4,38 +4,8 @@
   "info": [
     {
       "type": "info",
-      "text": "\"Unite\" merges all selected shapes into one filled shape.",
-      "id": "infoUnite"
-    },
-    {
-      "type": "info",
-      "text": "\"Subtract\" uses the front shape, including its outline, to cut a hole through every selected shape below it. Hold Shift to cut only the back shape, or Alt (Option on macOS) to keep the cutting shapes.",
-      "id": "infoSubtract"
-    },
-    {
-      "type": "info",
-      "text": "\"Intersect\" keeps only the areas where the selected shapes overlap. Hold Alt (Option on macOS) to divide them into separate regions.",
-      "id": "infoIntersect"
-    },
-    {
-      "type": "info",
-      "text": "\"Combine\" joins selected shapes into a compound path, making overlapping areas transparent. \"Release\" splits a compound path back into separate shapes.",
-      "id": "infoCombine"
-    },
-    {
-      "type": "info",
-      "text": "\"Offset\" grows or shrinks shapes. Choose \"Sticker Border\" to add a coloured backing. Click Done to apply or press Escape to cancel. In the Outline colour picker, \"Outline Stroke\" turns a solid outline into an editable filled shape.",
-      "id": "infoOffset"
-    },
-    {
-      "type": "info",
-      "text": "In Reshape mode, \"Open Shape\" splits a closed shape into an outline at the selected point, and \"Close Shape\" joins an open outline's ends back into a shape.",
-      "id": "infoOpenClose"
-    },
-    {
-      "type": "notice",
-      "text": "The shape operation buttons may move into the \"More\" menu on smaller screens.",
-      "id": "moreMenu"
+      "text": "On smaller screens, look in the \"More\" menu. Find \"Sticker Border\" under \"Offset\" and \"Outline Stroke\" in the Outline color picker.",
+      "id": "toolLocations"
     }
   ],
   "credits": [
