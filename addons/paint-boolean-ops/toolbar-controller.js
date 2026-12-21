@@ -79,9 +79,11 @@ export const createPaintToolbarController = ({
       ? [...nativeDisabledButton.classList].find((className) => className.includes("mod-disabled")) ?? ""
       : "";
 
-    for (const item of inlineSection.querySelectorAll(inlineItemSelector)) {
-      if (nativeButton) item.classList.add(...nativeButton.classList);
-      if (disabledClass) item.classList.add(disabledClass);
+    // Selection updates own the disabled state, including when a label change
+    // triggers another toolbar mutation.
+    if (nativeButton) {
+      const buttonClasses = [...nativeButton.classList].filter((className) => !className.includes("mod-disabled"));
+      for (const item of inlineSection.querySelectorAll(inlineItemSelector)) item.classList.add(...buttonClasses);
     }
     for (const icon of inlineSection.querySelectorAll(inlineIconSelector)) {
       if (nativeIcon) icon.classList.add(...nativeIcon.classList);

@@ -91,6 +91,8 @@ export default class TextToPath {
    * Convert a PointText item to a Path or CompoundPath.
    * The returned item is NOT inserted into the paper project — the caller
    * is responsible for positioning and inserting it.
+   * Intermediate paths are also detached from the project, so tracing
+   * can finish or fail without leaving temporary shapes in the costume.
    * Returns null if the text produces no traceable pixels.
    *
    * @param {paper.PointText} textItem
@@ -98,15 +100,6 @@ export default class TextToPath {
    * @returns {paper.Path|paper.CompoundPath|null}
    */
   static convert(textItem, paper) {
-    try {
-      return this.#run(textItem, paper);
-    } catch (e) {
-      console.error("[TextToPath]", e);
-      return null;
-    }
-  }
-
-  static #run(textItem, paper) {
     // 1. Rasterize into an off-screen canvas ─────────────────────────────
     // Use drawnBounds (Scratch fork) so stroke/glow are included; fall back
     // to plain bounds. The call mirrors how scratch-paint does bitmap export.
@@ -123,7 +116,7 @@ export default class TextToPath {
     if (cw < 2 || ch < 2) return null;
 
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    if (!ctx) return null;
+    if (!ctx) throw new Error("Could not read the text raster");
     const data = ctx.getImageData(0, 0, cw, ch).data;
 
     // Coordinate mapping: pixel (px, py) → paper (ox + px/sx, oy + py/sy)
@@ -366,15 +359,21 @@ export default class TextToPath {
           let arc;
           if (maxDev < SIMPLIFY_TOL_PX) {
             // Straight arm — no interior nodes needed.
-            arc = new paper.Path([new paper.Point(ax, ay), new paper.Point(bx, by)]);
+            arc = new paper.Path({
+              segments: [
+                [ax, ay],
+                [bx, by],
+              ],
+              insert: false,
+            });
           } else {
-            arc = new paper.Path(arcPts.map(([px, py]) => new paper.Point(px, py)));
+            arc = new paper.Path({ segments: arcPts.map(([px, py]) => new paper.Point(px, py)), insert: false });
             if (arcPts.length >= 3) arc.simplify(SIMPLIFY_TOL_PX);
           }
           return arc;
         });
 
-        path = new paper.Path();
+        path = new paper.Path({ insert: false });
         for (let ci = 0; ci < nc3; ci++) {
           const arcSegs = arcPaths[ci].segments;
           const last = arcSegs.length - 1;
@@ -397,14 +396,17 @@ export default class TextToPath {
         path.transform(new paper.Matrix(1 / sx, 0, 0, 1 / sy, ox, oy));
       } else if (canSimplify) {
         // No corners (e.g. 'O') — simplify the whole closed path at once.
-        path = new paper.Path(denoised.map(([px, py]) => new paper.Point(px, py)));
+        path = new paper.Path({ segments: denoised.map(([px, py]) => new paper.Point(px, py)), insert: false });
         path.closed = true;
         path.simplify(SIMPLIFY_TOL_PX);
         path.transform(new paper.Matrix(1 / sx, 0, 0, 1 / sy, ox, oy));
       } else {
         const simp = this.#rdp(denoised, this.#EPS);
         if (simp.length < 3) continue;
-        path = new paper.Path(simp.map(([px, py]) => new paper.Point(ox + px / sx, oy + py / sy)));
+        path = new paper.Path({
+          segments: simp.map(([px, py]) => new paper.Point(ox + px / sx, oy + py / sy)),
+          insert: false,
+        });
         path.closed = true;
       }
 
@@ -416,7 +418,7 @@ export default class TextToPath {
 
     if (!paths.length) return null;
     if (paths.length === 1) return paths[0];
-    return new paper.CompoundPath({ children: paths });
+    return new paper.CompoundPath({ children: paths, insert: false });
   }
 
   /**
@@ -467,11 +469,11 @@ export default class TextToPath {
           // Walk the closed contour loop.
           // We pretend the start cell was entered via segs[si][1] (its second
           // edge), so the first exit will naturally be segs[si][0].
-          const [startE0, startE1] = segs[si];
+          const startEdge = segs[si][1];
           const pts = [];
           let r = r0,
             c = c0,
-            entry = startE1;
+            entry = startEdge;
           const MAX = (gw * gh + 4) * 2; // safety upper bound
 
           for (let iter = 0; iter < MAX; iter++) {
@@ -521,7 +523,7 @@ export default class TextToPath {
             // Off-grid → open contour, stop here
             if (r < 0 || r >= gh || c < 0 || c >= gw) break;
             // Back at start with correct entry → loop closed
-            if (r === r0 && c === c0 && entry === startE1) break;
+            if (r === r0 && c === c0 && entry === startEdge) break;
           }
 
           if (pts.length >= 3) contours.push(pts);
