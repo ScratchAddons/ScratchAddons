@@ -1,1 +1,0 @@
-{"fix-editor-comments/@name":"較好的編輯器註解功能","fix-editor-comments/@description":"為 Scratch 的註解功能進行多處修改：修復與積木連接的註解在積木被拖動後位置不正常的問題；防止在大型積木註解時在右側看不到；註解與積木保持橫向連接…等。","fix-editor-comments/@settings-name-fix-drag":"修復積木拖曳時註釋無法保存位置的問題","fix-editor-comments/@settings-name-leash":"直接在當前積木的右側新建註解"}
