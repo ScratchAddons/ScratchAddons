@@ -46,7 +46,7 @@ Other open-source projects (such as Scratch forks) can also make use of the addo
 ### File structure
 
 #### Addons
-- `addons-l10n`: Translation for addon strings (one file per addon).
+- `addons-l10n`: Translation for addon strings (one file per addon for English; one file per locale for others).
 - `addon-api`: Implementation of the `addon.*` JavaScript APIs.
 - `addons`: Each addon has its own directory, which must include an addon manifest file named `addon.json`.
 - `libraries`: Third-party libraries and other utilities, some of which are used by addons.

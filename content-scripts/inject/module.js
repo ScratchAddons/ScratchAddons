@@ -50,7 +50,7 @@ const page = {
     this._globalState = scratchAddons.globalState = val;
   },
 
-  l10njson: null, // Only set once
+  l10nUrlPrefix: null, // Only set once
   addonsWithUserscripts: null, // Only set once
 
   _dataReady: false,
@@ -187,7 +187,7 @@ class SharedObserver {
 function onDataReady() {
   const addons = page.addonsWithUserscripts;
 
-  scratchAddons.l10n = new Localization(page.l10njson);
+  scratchAddons.l10n = new Localization(page.l10nUrlPrefix);
 
   scratchAddons.methods = {};
   scratchAddons.methods.copyImage = async (dataURL) => {

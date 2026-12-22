@@ -71,7 +71,8 @@
         "addon-api/*",
         "addons/*",
         "libraries/*/cs/*",
-        "addons-l10n/*/*.json",
+        "addons-l10n/*.json",
+        "addons-l10n/en/*.json",
         "images/cs/*"
       ],
       "matches": [

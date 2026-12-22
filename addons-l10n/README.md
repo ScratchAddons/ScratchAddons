@@ -6,9 +6,11 @@ This folder is for addons. For messages used by non-addons (such as options), ch
 - `WebsiteLocalizationProvider` fetches translations using IPC. Instances may be created on all pages, and `loadMessages` is used to load messages. Popups will automatically load messages for its addon and receive `msg`/`safeMsg` function similar to userscripts. This can be used from content scripts, option screens and popups.
 
 ## File name
-Files are placed under `addons-l10n/LOCALECODE` folder, where the locale code is lowercased IETF language tag used by Scratch (e.g. en, zh-tw). Note that 2-letter code will be used if ones with regions are unavailable; e.g. if ja-JP is unavailable, it uses ja. English (en) is used as a fallback, so if ja is unavailable, en is loaded.
+English (original) locale files and translated files are placed at different locations.
 
-File name is `ADDONID.json`, where addonid is the addon id. `_general.json` contains messages that are shared by addons. Note that if addons are disabled, corresponding message files will not be loaded.
+English locale files are placed under `addons-l10n/en` folder. File name is `ADDONID.json`, where addonid is the addon id. `_general.json` contains messages that are shared by addons. Note that if addons are disabled, corresponding message files will not be loaded.
+
+All addon translations for a locale are combined into a single file at `addons-l10n/LOCALE.json`, where the locale code is lowercased IETF language tag used by Scratch (e.g. en, zh-tw). Note that 2-letter code will be used if ones with regions are unavailable; e.g. if ja-JP is unavailable, it uses ja. In addition, Portuguese (Portugal) falls back to Portuguese (Brazil) for historical reasons. Because addon translations are consolidated, messages for all addons will be loaded for non-English locales, even if they are disabled.
 
 ## File contents
 The message file is a JSON file.

@@ -5,7 +5,7 @@ on:
     paths-ignore:
       - libraries/thirdparty/*
       - '*.md'
-      - addons-l10n/*/*.json
+      - addons-l10n/*.json
       - '!addons-l10n/en/*.json'
       - _locales/*/messages.json
       - '!_locales/en/messages.json'
@@ -15,7 +15,7 @@ on:
     paths-ignore:
       - libraries/thirdparty/*
       - '*.md'
-      - addons-l10n/*/*.json
+      - addons-l10n/*.json
       - '!addons-l10n/en/*.json'
       - _locales/*/messages.json
       - '!_locales/en/messages.json'
