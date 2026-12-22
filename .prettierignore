@@ -3,7 +3,7 @@
 libraries/thirdparty/*
 *.md
 
-addons-l10n/*/*.json
+addons-l10n/*.json
 !addons-l10n/en/*.json
 
 _locales/*/messages.json

@@ -5,6 +5,7 @@ export default class UserscriptLocalizationProvider extends LocalizationProvider
     super();
     this._urls = new Set(urls);
     this.generalLoaded = false;
+    this.localesLoaded = new Set();
   }
 
   async loadByAddonId(addonId) {
@@ -13,7 +14,7 @@ export default class UserscriptLocalizationProvider extends LocalizationProvider
     }
     let addonMessages = {};
     for (const dir of this._urls) {
-      const url = `${dir}/${addonId}.json`;
+      const url = dir.endsWith("/en") ? `${dir}/${addonId}.json` : `${dir}.json`;
       try {
         const resp = await fetch(url);
         const messages = await resp.json();

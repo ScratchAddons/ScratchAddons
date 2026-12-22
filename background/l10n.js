@@ -26,13 +26,17 @@ export default class BackgroundLocalizationProvider extends LocalizationProvider
 
     localeLoop: for (const locale of locales) {
       for (const addonId of addonIds) {
-        const url = `/addons-l10n/${locale}/${addonId}.json`;
+        const url = locale === "en" ? `/addons-l10n/en/${addonId}.json` : `/addons-l10n/${locale}.json`;
         try {
           const resp = await fetch(url);
           const messages = await resp.json();
           this.messages = Object.assign(messages, this.messages);
         } catch (_) {
           if (addonId === "_general") continue localeLoop;
+        }
+
+        if (locale !== "en") {
+          continue localeLoop; // One file per addon.
         }
       }
     }
