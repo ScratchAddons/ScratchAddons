@@ -359,20 +359,6 @@ function waitForDocumentHead() {
   }
 }
 
-function getL10NURLs() {
-  const langCode = /scratchlanguage=([\w-]+)/.exec(document.cookie)?.[1] || navigator.language;
-  const urls = [chrome.runtime.getURL(`addons-l10n/${langCode}`)];
-  if (langCode === "pt") {
-    urls.push(chrome.runtime.getURL(`addons-l10n/pt-br`));
-  }
-  if (langCode.includes("-")) {
-    urls.push(chrome.runtime.getURL(`addons-l10n/${langCode.split("-")[0]}`));
-  }
-  const enJSON = chrome.runtime.getURL("addons-l10n/en");
-  if (!urls.includes(enJSON)) urls.push(enJSON);
-  return urls;
-}
-
 async function onInfoAvailable({ globalState: globalStateMsg, addonsWithUserscripts, addonsWithUserstyles }) {
   const everLoadedUserscriptAddons = new Set(addonsWithUserscripts.map((entry) => entry.addonId));
   const disabledDynamicAddons = new Set();
@@ -529,7 +515,7 @@ async function onInfoAvailable({ globalState: globalStateMsg, addonsWithUserscri
   }
 
   _page_.globalState = globalState;
-  _page_.l10njson = getL10NURLs();
+  _page_.l10nUrlPrefix = chrome.runtime.getURL("addons-l10n");
   _page_.addonsWithUserscripts = addonsWithUserscripts;
   _page_.dataReady = true;
 
