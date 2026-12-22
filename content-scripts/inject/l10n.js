@@ -6,24 +6,7 @@ export default class UserscriptLocalizationProvider extends LocalizationProvider
     this.urlPrefix = urlPrefix;
     this.bundledLoaded = false;
     this.generalLoaded = false;
-    this._locales = this.determineLocales();
-  }
-
-  determineLocales() {
-    const langCode = /scratchlanguage=([\w-]+)/.exec(document.cookie)?.[1] || navigator.language;
-    const locales = new Set();
-
-    locales.add(langCode);
-
-    if (langCode === "pt") locales.add("pt-br");
-
-    if (langCode.includes("-")) {
-      locales.add(langCode.split("-")[0]);
-    }
-
-    locales.delete("en"); // English should NOT appear here
-
-    return locales;
+    this._locales = LocalizationProvider.determineLocales(/scratchlanguage=([\w-]+)/.exec(document.cookie)?.[1]);
   }
 
   /**
@@ -74,8 +57,6 @@ export default class UserscriptLocalizationProvider extends LocalizationProvider
       if (addonId === "_general") {
         throw new Error("Missing addons-l10n/en/_general.json!", { cause: e });
       }
-
-      console.error(`Missing English locale file (addons-l10n/en/${addonId}.json)`, e);
     }
 
     if (!this.generalLoaded) {

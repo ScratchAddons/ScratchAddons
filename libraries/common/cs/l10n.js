@@ -11,6 +11,23 @@ export default class LocalizationProvider extends EventTarget {
     this._reconfigure();
   }
 
+  static determineLocales(preferredLocale) {
+    const langCode = (preferredLocale || navigator.language).toLowerCase();
+    const locales = new Set();
+
+    locales.add(langCode);
+
+    if (langCode.startsWith("pt")) locales.add("pt-br");
+
+    if (langCode.includes("-")) {
+      locales.add(langCode.split("-")[0]);
+    }
+
+    locales.delete("en"); // English should NOT appear here
+
+    return locales;
+  }
+
   _reconfigure() {
     const locale = this.locale;
     this._date = new Intl.DateTimeFormat(locale);
