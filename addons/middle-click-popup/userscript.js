@@ -404,7 +404,9 @@ export default async function ({ addon, msg, console }) {
       Blockly.Events.enable();
     }
     if (Blockly.Events.isEnabled()) {
-      Blockly.Events.fire(new Blockly.Events.BlockCreate(newBlock));
+      // Scratch's registered create event includes the XML the VM needs to save the new block.
+      const BlockCreate = Blockly.Events.get(Blockly.Events.BLOCK_CREATE);
+      Blockly.Events.fire(new BlockCreate(newBlock));
     }
 
     let fakeEvent = {
