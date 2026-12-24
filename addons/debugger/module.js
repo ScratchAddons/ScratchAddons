@@ -104,7 +104,9 @@ export const setPaused = (_paused) => {
 
     const activeThread = vm.runtime.sequencer.activeThread;
     if (activeThread) {
-      setSteppingThread(activeThread);
+      // A breakpoint can be hit while already paused, for example by clicking a script.
+      // Keep the stepping position then, or the threads in between would be skipped.
+      if (didChange) setSteppingThread(activeThread);
       eventTarget.dispatchEvent(new CustomEvent("step"));
     }
   }
