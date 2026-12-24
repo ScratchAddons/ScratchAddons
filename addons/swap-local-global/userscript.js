@@ -427,7 +427,8 @@ export default async function ({ addon, msg, console }) {
   addon.tab.createBlockContextMenu(
     (items, block) => {
       if (!addon.self.disabled && block.type.startsWith("data_")) {
-        const variable = block.workspace.getVariableMap().getVariableById(block.getVars()[0]);
+        const id = block.getFieldValue("VARIABLE") ?? block.getFieldValue("LIST");
+        const variable = block.workspace.getVariableMap().getVariableById(id);
         if (variable) {
           if (items.length > 0) {
             if (items[0].text === ScratchBlocks.ScratchMsgs.translate("RENAME_VARIABLE")) {
