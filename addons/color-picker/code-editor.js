@@ -1,20 +1,37 @@
 import { normalizeHex, getHexRegex } from "../../libraries/common/cs/normalize-color.js";
 import RateLimiter from "../../libraries/common/cs/rate-limiter.js";
 
-export default async ({ addon, console, msg }) => {
+export default async ({ addon, msg }) => {
+  const { FieldColourSlider, DropDownDiv } = await addon.tab.traps.getBlockly();
+  const originalShowEditor = FieldColourSlider?.prototype.showEditor_;
+  const originalUpdateValue = FieldColourSlider?.prototype.doValueUpdate_;
+  if (!originalShowEditor || !originalUpdateValue) return;
+
   // 250-ms rate limit
   const rateLimiter = new RateLimiter(250);
   const setColor = (hex, field) => {
-    hex = normalizeHex(hex);
+    if (addon.self.disabled) return;
+    // Blockly 13 commits the final color on close. Use its slider path so one
+    // hex edit takes just one Undo, even if the picker stays open.
+    if (field.setIntermediateValue && field.updateSliderValues && DropDownDiv.getOwner() === field) {
+      field.setIntermediateValue(hex);
+      field.updateSliderValues();
+      return;
+    }
+    if (!field.activateEyedropperInternal_) return;
     // Pretend that the color was selected using the eyedropper
     // so that Scratch updates the sliders
-    const oldActivateEyedropper = ScratchBlocks.FieldColourSlider.activateEyedropper_;
-    ScratchBlocks.FieldColourSlider.activateEyedropper_ = (callback) => callback(hex);
-    field.activateEyedropperInternal_();
-    ScratchBlocks.FieldColourSlider.activateEyedropper_ = oldActivateEyedropper;
+    const oldActivateEyedropper = FieldColourSlider.activateEyedropper_;
+    FieldColourSlider.activateEyedropper_ = (callback) => callback(hex);
+    try {
+      field.activateEyedropperInternal_();
+    } finally {
+      FieldColourSlider.activateEyedropper_ = oldActivateEyedropper;
+    }
   };
   const addColorPicker = (field) => {
-    const element = document.querySelector("button.scratchEyedropper");
+    const element = DropDownDiv.getContentDiv().querySelector("button.scratchEyedropper");
+    if (!element) return;
     rateLimiter.abort(false);
     const defaultColor = field.getValue();
     const saColorPicker = Object.assign(document.createElement("div"), {
@@ -46,30 +63,25 @@ export default async ({ addon, console, msg }) => {
     saColorPicker.appendChild(saColorPickerColor);
     saColorPicker.appendChild(saColorPickerText);
     element.parentElement.insertBefore(saColorPicker, element);
+    DropDownDiv.repositionForWindowResize();
   };
-  const ScratchBlocks = await addon.tab.traps.getBlockly();
-  const originalShowEditor = ScratchBlocks.FieldColourSlider.prototype.showEditor_;
-  ScratchBlocks.FieldColourSlider.prototype.showEditor_ = function (...args) {
-    // Don't show the dropdown until the color picker has been added
-    const oldShowPositionedByBlock = ScratchBlocks.DropDownDiv.showPositionedByBlock;
-    ScratchBlocks.DropDownDiv.showPositionedByBlock = () => {};
-    const r = originalShowEditor.call(this, ...args);
-    addColorPicker(this);
-    ScratchBlocks.DropDownDiv.showPositionedByBlock = oldShowPositionedByBlock;
-    ScratchBlocks.DropDownDiv.showPositionedByBlock(this, this.sourceBlock_);
-    return r;
+  FieldColourSlider.prototype.showEditor_ = function (...args) {
+    const result = originalShowEditor.call(this, ...args);
+    // Scratch opens the picker by block or by field. Opening it again closes it
+    // on Blockly 13, so only adjust its position to fit the extra row.
+    if (!addon.self.disabled && DropDownDiv.getOwner() === this) addColorPicker(this);
+    return result;
   };
-  const originalUpdateDom = ScratchBlocks.FieldColourSlider.prototype.updateDom_;
-  ScratchBlocks.FieldColourSlider.prototype.updateDom_ = function (...args) {
-    originalUpdateDom.call(this, ...args);
-    const div = ScratchBlocks.DropDownDiv.getContentDiv();
-    if (div) {
-      const saColorPickerColor = div.querySelector(".sa-color-picker-color.sa-color-picker-code-color");
-      const saColorPickerText = div.querySelector(".sa-color-picker-text.sa-color-picker-code-text");
-      if (!saColorPickerColor || !saColorPickerText) return;
-      const color = this.getValue();
-      saColorPickerColor.value = color || "#000000";
-      saColorPickerText.value = color || "";
-    }
+  // Both editors update the field value, but only the older one calls updateDom_.
+  FieldColourSlider.prototype.doValueUpdate_ = function (...args) {
+    originalUpdateValue.call(this, ...args);
+    if (addon.self.disabled || DropDownDiv.getOwner() !== this) return;
+    const div = DropDownDiv.getContentDiv();
+    const saColorPickerColor = div.querySelector(".sa-color-picker-color.sa-color-picker-code-color");
+    const saColorPickerText = div.querySelector(".sa-color-picker-text.sa-color-picker-code-text");
+    if (!saColorPickerColor || !saColorPickerText) return;
+    const color = this.getValue();
+    saColorPickerColor.value = color || "#000000";
+    saColorPickerText.value = color || "";
   };
 };
