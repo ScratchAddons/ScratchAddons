@@ -375,22 +375,15 @@ export class BlockTypeInfo {
    * @returns {BlockTypeInfo[]}
    */
   static getBlocks(Blockly, vm, workspace, locale) {
-    const flyout = workspace.getFlyout();
-    const flyoutWorkspace = flyout?.getWorkspace();
+    const flyoutWorkspace = workspace.getFlyout()?.getWorkspace();
     if (!flyoutWorkspace) return [];
 
     const blocks = [];
     for (const workspaceBlock of flyoutWorkspace.getTopBlocks()) {
-      blocks.push(
-        ...BlockTypeInfo._createBlocks(
-          workspace,
-          vm,
-          Blockly,
-          locale,
-          workspaceBlock,
-          flyout.serializeBlock(workspaceBlock)
-        )
-      );
+      // Blockly 13 removed flyout.serializeBlock. Like Scratch's palette, give each inserted block fresh IDs.
+      const state = Blockly.serialization.blocks.save(workspaceBlock);
+      const serializedForm = Blockly.scratchBlocksUtils.stripIds(state);
+      blocks.push(...BlockTypeInfo._createBlocks(workspace, vm, Blockly, locale, workspaceBlock, serializedForm));
     }
 
     return blocks;
