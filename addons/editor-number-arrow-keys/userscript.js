@@ -107,7 +107,7 @@ export default async function ({ addon }) {
     return false;
   };
 
-  document.body.addEventListener("keydown", (e) => {
+  const handleKeyDown = (e) => {
     if (addon.self.disabled) return;
     if (!["ArrowUp", "ArrowDown"].includes(e.key)) return;
     if (!isSupportedElement(e.target)) return;
@@ -152,6 +152,8 @@ export default async function ({ addon }) {
             : settings[addon.settings.get("regular")];
     }
 
+    if (changeBy === 0) return; // Preserve the draft, including trailing zeros.
+
     const decimalCount = Math.max(amountOfDecimals(e.target.value), amountOfDecimals(changeBy.toString()));
     const newValueAsBigInt =
       shiftDecimalPointToRight(e.target.value, decimalCount) +
@@ -193,5 +195,8 @@ export default async function ({ addon }) {
       e.target.value = newValue.toString();
       e.target.dispatchEvent(new Event("input"));
     }
-  });
+  };
+
+  // Blockly 13 stops keydown events at the input before they bubble to the body.
+  document.body.addEventListener("keydown", handleKeyDown, { capture: true });
 }
