@@ -132,7 +132,8 @@ export default class DevTools {
     this.addon.tab.createBlockContextMenu(
       (items, block) => {
         if (block.type.startsWith("data_")) {
-          this.selVarID = block.getVars()[0];
+          // Blockly 13 removed getVars(), but the variable and list fields still store IDs.
+          this.selVarID = block.getFieldValue("VARIABLE") ?? block.getFieldValue("LIST");
           items.push(
             { separator: true },
             {
