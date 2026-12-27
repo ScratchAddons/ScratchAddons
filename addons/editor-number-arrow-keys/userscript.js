@@ -197,6 +197,6 @@ export default async function ({ addon }) {
     }
   };
 
-  // Blockly 13 stops keydown events at the input before they bubble to the body.
+  // Blockly stops keydown events at the input before they bubble to the body.
   document.body.addEventListener("keydown", handleKeyDown, { capture: true });
 }
