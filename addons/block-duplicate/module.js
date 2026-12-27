@@ -88,7 +88,6 @@ export async function load(addon) {
 
   const oldStartDrag = ScratchBlocks.dragging.BlockDragStrategy.prototype.startDrag;
   ScratchBlocks.dragging.BlockDragStrategy.prototype.startDrag = function (e) {
-    // Blockly 13 moves the block returned by startDrag. Losing it leaves even a plain drag stuck.
     if (this.block.isShadow()) {
       return oldStartDrag.call(this, e);
     }
@@ -114,7 +113,6 @@ export async function load(addon) {
 
   const oldEndDrag = ScratchBlocks.dragging.BlockDragStrategy.prototype.endDrag;
   ScratchBlocks.dragging.BlockDragStrategy.prototype.endDrag = function (...args) {
-    // Blockly 13 also tells the strategy whether to commit, revert or delete the block.
     oldEndDrag.apply(this, args);
     ScratchBlocks.Events.setGroup(false);
   };
