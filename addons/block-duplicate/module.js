@@ -89,8 +89,7 @@ export async function load(addon) {
   const oldStartDrag = ScratchBlocks.dragging.BlockDragStrategy.prototype.startDrag;
   ScratchBlocks.dragging.BlockDragStrategy.prototype.startDrag = function (e) {
     if (this.block.isShadow()) {
-      oldStartDrag.call(this, e);
-      return;
+      return oldStartDrag.call(this, e);
     }
 
     if (enableDuplication) {
@@ -109,12 +108,12 @@ export async function load(addon) {
       if (!enableDuplication) Object.defineProperty(e, "altKey", { value: !modifierKeyPressed });
     }
 
-    oldStartDrag.call(this, e);
+    return oldStartDrag.call(this, e);
   };
 
   const oldEndDrag = ScratchBlocks.dragging.BlockDragStrategy.prototype.endDrag;
-  ScratchBlocks.dragging.BlockDragStrategy.prototype.endDrag = function (e) {
-    oldEndDrag.call(this, e);
+  ScratchBlocks.dragging.BlockDragStrategy.prototype.endDrag = function (...args) {
+    oldEndDrag.apply(this, args);
     ScratchBlocks.Events.setGroup(false);
   };
 }
