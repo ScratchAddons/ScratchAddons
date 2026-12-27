@@ -805,7 +805,7 @@ export default async function ({ addon, msg, console }) {
           block.type === "data_changevariableby" ||
           block.type === "data_setvariableto"
         ) {
-          const id = block.getFieldValue("VARIABLE");
+          const id = block.getVarModels()[0].getId();
 
           findBar.findInput.focus();
           findBar.showDropDown(id, block);

@@ -12,7 +12,6 @@ export default class DevTools {
     this.codeTab = null;
     this.costTab = null;
     this.costTabBody = null;
-    this.selVarID = null;
     this.canShare = false;
 
     this.mouseXY = { x: 0, y: 0 };
@@ -132,19 +131,16 @@ export default class DevTools {
     this.addon.tab.createBlockContextMenu(
       (items, block) => {
         if (block.type.startsWith("data_")) {
-          // Blockly 13 removed getVars(), but the variable and list fields still store IDs.
-          this.selVarID = block.getFieldValue("VARIABLE") ?? block.getFieldValue("LIST");
+          const variable = block.getVarModels()[0];
           items.push(
             { separator: true },
             {
               enabled: true,
               text: this.m("swap", { var: block.type.includes("list") ? this.m("lists") : this.m("variables") }),
               callback: () => {
-                let wksp = this.getWorkspace();
-                let v = wksp.getVariableMap().getVariableById(this.selVarID);
-                let varName = window.prompt(this.msg("replace", { name: v.name }));
+                let varName = window.prompt(this.msg("replace", { name: variable.name }));
                 if (varName) {
-                  this.doReplaceVariable(this.selVarID, varName, v.type);
+                  this.doReplaceVariable(variable.getId(), varName, variable.type);
                 }
               },
             }
