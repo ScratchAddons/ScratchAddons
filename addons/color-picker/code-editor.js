@@ -11,8 +11,7 @@ export default async ({ addon, msg }) => {
   const rateLimiter = new RateLimiter(250);
   const setColor = (hex, field) => {
     if (addon.self.disabled) return;
-    // Blockly 13 commits the final color on close. Use its slider path so one
-    // hex edit takes just one Undo, even if the picker stays open.
+    // Use the slider preview so closing the picker creates just one Undo step.
     if (field.setIntermediateValue && field.updateSliderValues && DropDownDiv.getOwner() === field) {
       field.setIntermediateValue(hex);
       field.updateSliderValues();
@@ -63,16 +62,15 @@ export default async ({ addon, msg }) => {
     saColorPicker.appendChild(saColorPickerColor);
     saColorPicker.appendChild(saColorPickerText);
     element.parentElement.insertBefore(saColorPicker, element);
+    // Reposition the open picker to fit the extra row. Showing it again can close it.
     DropDownDiv.repositionForWindowResize();
   };
   FieldColourSlider.prototype.showEditor_ = function (...args) {
     const result = originalShowEditor.call(this, ...args);
-    // Scratch opens the picker by block or by field. Opening it again closes it
-    // on Blockly 13, so only adjust its position to fit the extra row.
     if (!addon.self.disabled && DropDownDiv.getOwner() === this) addColorPicker(this);
     return result;
   };
-  // Both editors update the field value, but only the older one calls updateDom_.
+  // Keep the hex input in sync when the sliders change.
   FieldColourSlider.prototype.doValueUpdate_ = function (...args) {
     originalUpdateValue.call(this, ...args);
     if (addon.self.disabled || DropDownDiv.getOwner() !== this) return;
