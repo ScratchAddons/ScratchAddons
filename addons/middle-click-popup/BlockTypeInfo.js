@@ -380,7 +380,7 @@ export class BlockTypeInfo {
 
     const blocks = [];
     for (const workspaceBlock of flyoutWorkspace.getTopBlocks()) {
-      // Blockly 13 removed flyout.serializeBlock. Like Scratch's palette, give each inserted block fresh IDs.
+      // Like Scratch's palette, give each inserted block fresh IDs.
       const state = Blockly.serialization.blocks.save(workspaceBlock);
       const serializedForm = Blockly.scratchBlocksUtils.stripIds(state);
       blocks.push(...BlockTypeInfo._createBlocks(workspace, vm, Blockly, locale, workspaceBlock, serializedForm));
