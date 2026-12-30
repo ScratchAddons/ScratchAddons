@@ -6,6 +6,11 @@
   display: flex;
 }
 
+/* Blockly’s height limit clips the eyedropper when we add the hex field. */
+.blocklyDropDownContent.sa-color-picker-dropdown {
+  max-height: none;
+}
+
 .sa-color-picker-code {
   margin: 8px 0;
 }
