@@ -7,7 +7,7 @@
 }
 
 /* Blockly’s height limit clips the eyedropper when we add the hex field. */
-.blocklyDropDownContent:has(.sa-color-picker-code) {
+.blocklyDropDownContent.sa-color-picker-dropdown {
   max-height: none;
 }
 

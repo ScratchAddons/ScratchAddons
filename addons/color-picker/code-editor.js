@@ -10,7 +10,6 @@ export default async ({ addon, msg }) => {
   // 250-ms rate limit
   const rateLimiter = new RateLimiter(250);
   const setColor = (hex, field) => {
-    if (addon.self.disabled) return;
     // Use the slider preview so closing the picker creates just one Undo step.
     if (field.setIntermediateValue && field.updateSliderValues && DropDownDiv.getOwner() === field) {
       field.setIntermediateValue(hex);
@@ -29,7 +28,8 @@ export default async ({ addon, msg }) => {
     }
   };
   const addColorPicker = (field) => {
-    const element = DropDownDiv.getContentDiv().querySelector("button.scratchEyedropper");
+    const content = DropDownDiv.getContentDiv();
+    const element = content.querySelector("button.scratchEyedropper");
     if (!element) return;
     rateLimiter.abort(false);
     const defaultColor = field.getValue();
@@ -61,7 +61,8 @@ export default async ({ addon, msg }) => {
     });
     saColorPicker.appendChild(saColorPickerColor);
     saColorPicker.appendChild(saColorPickerText);
-    element.parentElement.insertBefore(saColorPicker, element);
+    content.classList.add("sa-color-picker-dropdown");
+    content.insertBefore(saColorPicker, element);
     // Reposition the open picker to fit the extra row. Showing it again can close it.
     DropDownDiv.repositionForWindowResize();
   };
